@@ -1,0 +1,74 @@
+{
+  "version": "1.0.0",
+  "description": "Reusable academic slide blueprints and pacing budgets by paper type and presentation scenario. Always override with explicit slide_count/duration/audience constraints from /input/case.json and task.md.",
+  "pacing_rules": {
+    "default_seconds_per_content_slide": 60,
+    "title_slide_seconds": 20,
+    "conclusion_slide_seconds": 45,
+    "max_bullets_per_slide": 5,
+    "max_chars_per_bullet_zh": 42,
+    "max_words_per_bullet_en": 16,
+    "min_body_font_pt": 13,
+    "min_caption_font_pt": 10
+  },
+  "paper_archetypes": {
+    "empirical": {
+      "label": "Experimental / Empirical Research Paper",
+      "recommended_arc": [
+        { "role": "title", "purpose": "Title, authors, venue/date, 1-line research thesis" },
+        { "role": "motivation", "purpose": "Problem significance, concrete gap, and central research question" },
+        { "role": "background", "purpose": "Prior baseline limitations (only what motivates the new method)" },
+        { "role": "method_overview", "purpose": "System/method pipeline diagram + 3-4 core design choices" },
+        { "role": "method_detail", "purpose": "Key mechanism, formulation, or experimental protocol" },
+        { "role": "experimental_setup", "purpose": "Datasets, baselines, metrics, and evaluation conditions" },
+        { "role": "main_results", "purpose": "Primary quantitative findings with exact numbers & original Fig/Table" },
+        { "role": "ablation_analysis", "purpose": "Component ablations, sensitivity, or error analysis" },
+        { "role": "limitations", "purpose": "Honest boundaries, failure cases, and threats to validity" },
+        { "role": "conclusion", "purpose": "3 take-home claims + future work" }
+      ]
+    },
+    "survey": {
+      "label": "Survey / Literature Review Paper",
+      "recommended_arc": [
+        { "role": "title", "purpose": "Survey scope, timeframe, and core taxonomy claim" },
+        { "role": "motivation", "purpose": "Why this field needs synthesis now + scope boundaries" },
+        { "role": "method_overview", "purpose": "Taxonomy / classification framework across surveyed works" },
+        { "role": "main_results", "purpose": "Comparative synthesis of major paradigms (structured table)" },
+        { "role": "ablation_analysis", "purpose": "Benchmarks, evaluation protocols, and empirical trends" },
+        { "role": "discussion", "purpose": "Open challenges and unresolved contradictions" },
+        { "role": "conclusion", "purpose": "Research roadmap and actionable takeaways" }
+      ]
+    },
+    "theoretical": {
+      "label": "Theoretical / Analytical Paper",
+      "recommended_arc": [
+        { "role": "title", "purpose": "Core theorem/problem statement and scope" },
+        { "role": "motivation", "purpose": "Conjecture/gap and why existing bounds or proofs fall short" },
+        { "role": "problem_statement", "purpose": "Formal assumptions, notation table, and definitions" },
+        { "role": "method_overview", "purpose": "Main theorem statement and intuitive interpretation" },
+        { "role": "method_detail", "purpose": "Proof sketch / key lemmas (avoid wall of equations)" },
+        { "role": "main_results", "purpose": "Tightness comparison, corollaries, or numerical validation" },
+        { "role": "limitations", "purpose": "Assumptions that restrict generality and open questions" },
+        { "role": "conclusion", "purpose": "Theoretical contribution summary" }
+      ]
+    }
+  },
+  "audience_profiles": {
+    "advisor_lab_meeting": {
+      "emphasis": "Method details, negative results, ablations, exact error bars, open technical bottlenecks",
+      "compression_priority": "Keep method & failure analysis; compress high-level motivation"
+    },
+    "thesis_committee": {
+      "emphasis": "Research problem rigor, methodology validity, statistical evidence, clear contribution boundaries & limitations",
+      "compression_priority": "Balance motivation, method, main results, and explicit limitations"
+    },
+    "peer_conference": {
+      "emphasis": "Sharp hook, core novelty vs SOTA, headline quantitative gain, clean visual takeaway",
+      "compression_priority": "Compress routine setup details into compact footnotes/tables; maximize visual clarity"
+    },
+    "grant_review": {
+      "emphasis": "Significance, feasibility, preliminary evidence, technical roadmap, measurable milestones",
+      "compression_priority": "Highlight problem impact, method feasibility, and key proof-of-concept results"
+    }
+  }
+}

@@ -1,0 +1,646 @@
+#!/usr/bin/env python3
+"""
+Stage 3a: Template-Locked Declarative Academic PPTX Builder.
+
+Builds an editable .pptx presentation from a declarative deck_spec.json and an
+optional real .pptx template while preserving the template's Slide Master,
+Slide Layouts, theme colors, font hierarchy, and footers.
+
+Also emits:
+  - Immutable version snapshot (versions/v1.pptx)
+  - Slide-level evidence map (evidence_map.json and evidence_map.md)
+  - Initialized version_ledger.json for subsequent surgical edit rounds
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.dml.color import RGBColor
+from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.shapes import PP_PLACEHOLDER
+from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
+from pptx.util import Inches, Pt
+
+
+def remove_all_slides(prs: Presentation) -> None:
+    """Safely remove pre-existing sample slides from a template while keeping masters/layouts."""
+    sld_id_lst = prs.slides._sldIdLst
+    for sld_id in list(sld_id_lst):
+        rId = sld_id.rId
+        prs.part.drop_rel(rId)
+        sld_id_lst.remove(sld_id)
+
+
+def find_layout(prs: Presentation, slide_cfg: Dict[str, Any]) -> Any:
+    layouts = prs.slide_layouts
+    role = slide_cfg.get("role", "")
+    layout_idx = slide_cfg.get("layout_idx")
+    if isinstance(layout_idx, int) and 0 <= layout_idx < len(layouts):
+        return layouts[layout_idx]
+
+    layout_name = (slide_cfg.get("layout_name") or "").strip().lower()
+    if layout_name:
+        for lay in layouts:
+            if layout_name in lay.name.lower():
+                return lay
+
+    # Heuristic fallback by role
+    if role == "title":
+        for lay in layouts:
+            if "title" in lay.name.lower() and "content" not in lay.name.lower():
+                return lay
+        return layouts[0]
+
+    has_two_col = bool(slide_cfg.get("columns")) or (
+        bool(slide_cfg.get("visual")) and bool(slide_cfg.get("bullets"))
+    )
+    if has_two_col:
+        for lay in layouts:
+            lname = lay.name.lower()
+            if "two" in lname or "comparison" in lname or "双" in lname or "两" in lname:
+                return lay
+
+    for lay in layouts:
+        lname = lay.name.lower()
+        if "title and content" in lname or "content" in lname or "标题和内容" in lname:
+            return lay
+
+    return layouts[1] if len(layouts) > 1 else layouts[0]
+
+
+def get_body_placeholders(slide: Any) -> List[Any]:
+    title_ph = slide.shapes.title
+    bodies: List[Any] = []
+    skip_types = {
+        PP_PLACEHOLDER.TITLE,
+        PP_PLACEHOLDER.CENTER_TITLE,
+        PP_PLACEHOLDER.SUBTITLE,
+        PP_PLACEHOLDER.DATE,
+        PP_PLACEHOLDER.FOOTER,
+        PP_PLACEHOLDER.SLIDE_NUMBER,
+    }
+    for ph in slide.placeholders:
+        if title_ph is not None and ph.shape_id == title_ph.shape_id:
+            continue
+        try:
+            ptype = ph.placeholder_format.type
+        except Exception:
+            ptype = None
+        if ptype in skip_types:
+            continue
+        bodies.append(ph)
+    bodies.sort(key=lambda s: (s.left, s.top))
+    return bodies
+
+
+def get_subtitle_placeholder(slide: Any) -> Optional[Any]:
+    for ph in slide.placeholders:
+        try:
+            if ph.placeholder_format.type == PP_PLACEHOLDER.SUBTITLE:
+                return ph
+        except Exception:
+            pass
+    return None
+
+
+def get_footer_placeholder(slide: Any) -> Optional[Any]:
+    for ph in slide.placeholders:
+        try:
+            if ph.placeholder_format.type == PP_PLACEHOLDER.FOOTER:
+                return ph
+        except Exception:
+            pass
+    return None
+
+
+def write_bullets(
+    tf: Any,
+    bullets: List[Any],
+    base_font_pt: Optional[float] = None,
+    preserve_template_fonts: bool = True,
+) -> None:
+    tf.clear()
+    tf.word_wrap = True
+    try:
+        tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    except Exception:
+        pass
+
+    # Adaptive slight shrink if bullet count is high to avoid overflow
+    total_chars = sum(
+        len(b["text"] if isinstance(b, dict) else str(b)) for b in bullets
+    )
+    adaptive_pt = base_font_pt
+    if adaptive_pt is None and (len(bullets) >= 5 or total_chars > 260):
+        adaptive_pt = 14.0
+    elif adaptive_pt is None and total_chars > 180:
+        adaptive_pt = 15.5
+
+    for idx, item in enumerate(bullets):
+        p = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()
+        if isinstance(item, dict):
+            text = str(item.get("text", "")).strip()
+            level = int(item.get("level", 0))
+            bold_prefix = str(item.get("bold_prefix", "")).strip()
+        else:
+            text = str(item).strip()
+            level = 0
+            bold_prefix = ""
+
+        p.level = max(0, min(2, level))
+        p.space_after = Pt(6 if level == 0 else 3)
+
+        if bold_prefix:
+            r0 = p.add_run()
+            r0.text = bold_prefix + " "
+            r0.font.bold = True
+            if adaptive_pt and not preserve_template_fonts:
+                r0.font.size = Pt(adaptive_pt)
+            elif adaptive_pt:
+                r0.font.size = Pt(adaptive_pt)
+            r1 = p.add_run()
+            r1.text = text
+            if adaptive_pt:
+                r1.font.size = Pt(adaptive_pt)
+        else:
+            r = p.add_run()
+            r.text = text
+            if adaptive_pt:
+                r.font.size = Pt(adaptive_pt)
+
+
+def fit_image_box(
+    img_path: Path, box_left: int, box_top: int, box_w: int, box_h: int
+) -> Tuple[int, int, int, int]:
+    """Compute aspect-ratio-locked (left, top, width, height) inside target box."""
+    w_px, h_px = 1600, 900
+    try:
+        from PIL import Image  # type: ignore
+
+        with Image.open(img_path) as im:
+            w_px, h_px = im.size
+    except Exception:
+        pass
+    if w_px <= 0 or h_px <= 0:
+        return box_left, box_top, box_w, box_h
+
+    img_ratio = w_px / float(h_px)
+    box_ratio = box_w / float(box_h) if box_h > 0 else img_ratio
+    if img_ratio >= box_ratio:
+        final_w = box_w
+        final_h = int(box_w / img_ratio)
+    else:
+        final_h = box_h
+        final_w = int(box_h * img_ratio)
+
+    final_left = box_left + (box_w - final_w) // 2
+    final_top = box_top + (box_h - final_h) // 2
+    return final_left, final_top, final_w, final_h
+
+
+def add_visual_into_box(
+    slide: Any,
+    visual: Dict[str, Any],
+    box_left: int,
+    box_top: int,
+    box_w: int,
+    box_h: int,
+    spec_dir: Path,
+) -> Dict[str, Any]:
+    """Render an image, native table, native chart, or honest missing-figure box inside bounds."""
+    kind = visual.get("kind", "placeholder_missing")
+    caption = str(visual.get("caption") or "").strip()
+    source_label = str(visual.get("source_label") or "").strip()
+
+    caption_h = Inches(0.42) if caption else 0
+    content_h = max(Inches(1.0), box_h - caption_h - Inches(0.06))
+    result_meta: Dict[str, Any] = {
+        "kind": kind,
+        "provenance": visual.get("provenance", "unknown"),
+        "source_label": source_label,
+        "caption": caption,
+        "status": "inserted",
+    }
+
+    if kind == "image_file":
+        raw_path = visual.get("path")
+        img_path = Path(raw_path) if raw_path else None
+        if img_path and not img_path.is_absolute() and not img_path.exists():
+            alt = spec_dir / img_path
+            if alt.exists():
+                img_path = alt
+        if img_path and img_path.exists():
+            l, t, w, h = fit_image_box(img_path, box_left, box_top, box_w, content_h)
+            slide.shapes.add_picture(str(img_path), l, t, width=w, height=h)
+            result_meta["resolved_path"] = str(img_path)
+        else:
+            kind = "placeholder_missing"
+            result_meta["status"] = "missing_file_fallback"
+            result_meta["missing_path"] = str(raw_path)
+
+    if kind == "native_table":
+        tdata = visual.get("table_data") or {}
+        headers = tdata.get("headers") or []
+        rows = tdata.get("rows") or []
+        n_cols = max(len(headers), max((len(r) for r in rows), default=0))
+        n_rows = (1 if headers else 0) + len(rows)
+        if n_cols > 0 and n_rows > 0:
+            tbl_shape = slide.shapes.add_table(n_rows, n_cols, box_left, box_top, box_w, content_h)
+            tbl = tbl_shape.table
+            row_offset = 0
+            if headers:
+                for c_idx, h_text in enumerate(headers):
+                    cell = tbl.cell(0, c_idx)
+                    cell.text = str(h_text)
+                    cell.fill.solid()
+                    cell.fill.fore_color.rgb = RGBColor(0x1F, 0x3A, 0x5F)
+                    for p in cell.text_frame.paragraphs:
+                        p.font.bold = True
+                        p.font.size = Pt(11)
+                        p.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+                row_offset = 1
+            for r_idx, r_vals in enumerate(rows):
+                for c_idx in range(n_cols):
+                    val = str(r_vals[c_idx]) if c_idx < len(r_vals) else ""
+                    cell = tbl.cell(r_idx + row_offset, c_idx)
+                    cell.text = val
+                    if r_idx % 2 == 1:
+                        cell.fill.solid()
+                        cell.fill.fore_color.rgb = RGBColor(0xF2, 0xF5, 0xF9)
+                    for p in cell.text_frame.paragraphs:
+                        p.font.size = Pt(10.5)
+                        p.font.color.rgb = RGBColor(0x22, 0x22, 0x22)
+        else:
+            kind = "placeholder_missing"
+            result_meta["status"] = "empty_table_fallback"
+
+    if kind == "native_chart":
+        cdata = visual.get("chart_data") or {}
+        categories = cdata.get("categories") or []
+        series_list = cdata.get("series") or []
+        chart_type_map = {
+            "column_clustered": XL_CHART_TYPE.COLUMN_CLUSTERED,
+            "bar_clustered": XL_CHART_TYPE.BAR_CLUSTERED,
+            "line": XL_CHART_TYPE.LINE_MARKERS,
+        }
+        xl_type = chart_type_map.get(cdata.get("chart_type", "column_clustered"), XL_CHART_TYPE.COLUMN_CLUSTERED)
+        if categories and series_list:
+            chart_data = CategoryChartData()
+            chart_data.categories = categories
+            for s in series_list:
+                chart_data.add_series(str(s.get("name", "Series")), [float(v) for v in s.get("values", [])])
+            chart_shape = slide.shapes.add_chart(xl_type, box_left, box_top, box_w, content_h, chart_data)
+            chart = chart_shape.chart
+            chart.has_legend = len(series_list) > 1
+            if cdata.get("unit"):
+                try:
+                    chart.value_axis.axis_title.text_frame.text = str(cdata["unit"])
+                except Exception:
+                    pass
+        else:
+            kind = "placeholder_missing"
+            result_meta["status"] = "empty_chart_fallback"
+
+    if kind == "placeholder_missing":
+        tb = slide.shapes.add_textbox(box_left, box_top, box_w, content_h)
+        tf = tb.text_frame
+        tf.word_wrap = True
+        p = tf.paragraphs[0]
+        p.alignment = PP_ALIGN.CENTER
+        p.text = (
+            f"[Source Visual Unavailable]\n{source_label or 'Requested figure/table'}\n"
+            "Not fabricated per scientific fidelity policy."
+        )
+        p.font.size = Pt(12)
+        p.font.italic = True
+        p.font.color.rgb = RGBColor(0x8A, 0x2B, 0x2B)
+
+    if caption:
+        cap_tb = slide.shapes.add_textbox(box_left, box_top + content_h + Inches(0.04), box_w, caption_h)
+        cap_tf = cap_tb.text_frame
+        cap_tf.word_wrap = True
+        p = cap_tf.paragraphs[0]
+        p.text = f"{source_label}: {caption}" if (source_label and not caption.startswith(source_label)) else caption
+        p.font.size = Pt(10)
+        p.font.italic = True
+        p.font.color.rgb = RGBColor(0x44, 0x44, 0x44)
+
+    return result_meta
+
+
+def add_slide_from_spec(
+    prs: Presentation,
+    slide_cfg: Dict[str, Any],
+    meta: Dict[str, Any],
+    spec_dir: Path,
+) -> Dict[str, Any]:
+    layout = find_layout(prs, slide_cfg)
+    slide = prs.slides.add_slide(layout)
+    role = slide_cfg.get("role", "content")
+    preserve_fonts = bool(meta.get("font_policy", {}).get("preserve_template_fonts", True))
+
+    # 1. Title
+    title_text = str(slide_cfg.get("title", "")).strip()
+    if slide.shapes.title is not None:
+        slide.shapes.title.text = title_text
+    else:
+        tb = slide.shapes.add_textbox(Inches(0.6), Inches(0.35), prs.slide_width - Inches(1.2), Inches(0.8))
+        tb.text_frame.word_wrap = True
+        p = tb.text_frame.paragraphs[0]
+        p.text = title_text
+        p.font.bold = True
+        p.font.size = Pt(24)
+
+    # 2. Title slide handling
+    visual_meta = None
+    if role == "title":
+        sub_ph = get_subtitle_placeholder(slide)
+        sub_lines: List[str] = []
+        if slide_cfg.get("subtitle"):
+            sub_lines.append(str(slide_cfg["subtitle"]))
+        if meta.get("authors"):
+            sub_lines.append(str(meta["authors"]))
+        if meta.get("affiliation"):
+            sub_lines.append(str(meta["affiliation"]))
+        if meta.get("date"):
+            sub_lines.append(str(meta["date"]))
+        sub_text = "\n".join(sub_lines)
+        if sub_ph is not None and sub_text:
+            sub_ph.text = sub_text
+        elif sub_text:
+            tb = slide.shapes.add_textbox(Inches(0.8), Inches(2.8), prs.slide_width - Inches(1.6), Inches(1.8))
+            tb.text_frame.word_wrap = True
+            tb.text_frame.text = sub_text
+    else:
+        bodies = get_body_placeholders(slide)
+        bullets = slide_cfg.get("bullets") or []
+        columns = slide_cfg.get("columns") or []
+        visual = slide_cfg.get("visual")
+
+        # Determine safe content bounding box from template placeholder or slide geometry
+        if bodies:
+            ref = bodies[0]
+            content_left, content_top = ref.left, ref.top
+            if len(bodies) >= 2:
+                right_edge = max(b.left + b.width for b in bodies)
+                bottom_edge = max(b.top + b.height for b in bodies)
+                content_w = right_edge - content_left
+                content_h = bottom_edge - content_top
+            else:
+                content_w, content_h = ref.width, ref.height
+        else:
+            content_left = Inches(0.6)
+            content_top = Inches(1.35)
+            content_w = prs.slide_width - Inches(1.2)
+            content_h = prs.slide_height - Inches(2.15)
+
+        if columns:
+            if len(bodies) >= 2:
+                for col_idx, col in enumerate(columns[:2]):
+                    items = [{"text": col.get("heading", ""), "bold_prefix": ""}] + list(col.get("bullets", []))
+                    write_bullets(bodies[col_idx].text_frame, items, preserve_template_fonts=preserve_fonts)
+            else:
+                # Clear single body placeholder text and split cleanly inside its exact bounds
+                if bodies:
+                    bodies[0].text_frame.clear()
+                gap = Inches(0.3)
+                col_w = (content_w - gap) // 2
+                for col_idx, col in enumerate(columns[:2]):
+                    x = content_left + col_idx * (col_w + gap)
+                    tb = slide.shapes.add_textbox(x, content_top, col_w, content_h)
+                    items = [{"text": "", "bold_prefix": str(col.get("heading", ""))}] + list(col.get("bullets", []))
+                    write_bullets(tb.text_frame, items, preserve_template_fonts=preserve_fonts)
+        elif visual and bullets:
+            if len(bodies) >= 2:
+                write_bullets(bodies[0].text_frame, bullets, preserve_template_fonts=preserve_fonts)
+                v_ph = bodies[1]
+                v_box = (v_ph.left, v_ph.top, v_ph.width, v_ph.height)
+                v_ph.text_frame.clear()
+                visual_meta = add_visual_into_box(slide, visual, *v_box, spec_dir=spec_dir)
+            else:
+                gap = Inches(0.28)
+                left_w = int(content_w * 0.46)
+                right_w = content_w - left_w - gap
+                if bodies:
+                    bodies[0].width = left_w
+                    write_bullets(bodies[0].text_frame, bullets, preserve_template_fonts=preserve_fonts)
+                else:
+                    tb = slide.shapes.add_textbox(content_left, content_top, left_w, content_h)
+                    write_bullets(tb.text_frame, bullets, preserve_template_fonts=preserve_fonts)
+                visual_meta = add_visual_into_box(
+                    slide, visual, content_left + left_w + gap, content_top, right_w, content_h, spec_dir=spec_dir
+                )
+        elif visual:
+            if bodies:
+                bodies[0].text_frame.clear()
+            visual_meta = add_visual_into_box(
+                slide, visual, content_left, content_top, content_w, content_h, spec_dir=spec_dir
+            )
+        elif bullets:
+            if bodies:
+                write_bullets(bodies[0].text_frame, bullets, preserve_template_fonts=preserve_fonts)
+            else:
+                tb = slide.shapes.add_textbox(content_left, content_top, content_w, content_h)
+                write_bullets(tb.text_frame, bullets, preserve_template_fonts=preserve_fonts)
+
+        # Optional key takeaway banner at bottom of content area if space allows
+        takeaway = str(slide_cfg.get("key_takeaway") or "").strip()
+        if takeaway:
+            tk_h = Inches(0.38)
+            tk_top = prs.slide_height - Inches(0.88)
+            tk_tb = slide.shapes.add_textbox(Inches(0.6), tk_top, prs.slide_width - Inches(1.2), tk_h)
+            tk_tf = tk_tb.text_frame
+            tk_tf.word_wrap = True
+            p = tk_tf.paragraphs[0]
+            r0 = p.add_run()
+            r0.text = "Takeaway: "
+            r0.font.bold = True
+            r0.font.size = Pt(11.5)
+            r0.font.color.rgb = RGBColor(0x1F, 0x3A, 0x5F)
+            r1 = p.add_run()
+            r1.text = takeaway
+            r1.font.size = Pt(11.5)
+            r1.font.color.rgb = RGBColor(0x22, 0x22, 0x22)
+
+    # 3. Citation footer (prefer template footer placeholder so master footer stays intact)
+    citation = str(slide_cfg.get("citation_footer") or "").strip()
+    if citation:
+        f_ph = get_footer_placeholder(slide)
+        if f_ph is not None:
+            f_ph.text = citation
+        else:
+            ft_tb = slide.shapes.add_textbox(
+                Inches(0.6), prs.slide_height - Inches(0.42), prs.slide_width - Inches(1.4), Inches(0.32)
+            )
+            p = ft_tb.text_frame.paragraphs[0]
+            p.text = citation
+            p.font.size = Pt(9.5)
+            p.font.color.rgb = RGBColor(0x66, 0x66, 0x66)
+
+    # 4. Speaker notes
+    notes = str(slide_cfg.get("speaker_notes") or "").strip()
+    est_sec = slide_cfg.get("estimated_seconds")
+    if notes or est_sec:
+        notes_slide = slide.notes_slide
+        tf = notes_slide.notes_text_frame
+        header = f"[Role: {role}" + (f" | Est: {est_sec}s]" if est_sec else "]")
+        tf.text = f"{header}\n{notes}".strip()
+
+    return {
+        "slide_id": slide_cfg.get("slide_id", ""),
+        "role": role,
+        "layout_used": layout.name,
+        "title": title_text,
+        "visual_provenance": visual_meta,
+        "evidence_refs": slide_cfg.get("evidence_refs", []),
+        "uncertainties": slide_cfg.get("uncertainties", []),
+    }
+
+
+def write_evidence_markdown(evidence_map: Dict[str, Any], md_path: Path) -> None:
+    lines = [
+        f"# Slide-Level Evidence Map ({evidence_map.get('deck_version', 'v1')})",
+        "",
+        f"- Case ID: `{evidence_map.get('case_id', '')}`",
+        f"- Generated At: `{evidence_map.get('generated_at', '')}`",
+        f"- Total Slides: `{len(evidence_map.get('slides', []))}`",
+        "",
+    ]
+    for s in evidence_map.get("slides", []):
+        lines.append(f"## Slide {s['slide_number']} ({s['slide_id']} | {s['role']})")
+        lines.append(f"- **Title**: {s['title']}")
+        lines.append(f"- **Layout**: `{s.get('layout_used', '')}`")
+        if s.get("visual_provenance"):
+            vp = s["visual_provenance"]
+            lines.append(
+                f"- **Visual**: `{vp.get('kind')}` | provenance=`{vp.get('provenance')}` | source=`{vp.get('source_label')}`"
+            )
+        lines.append("- **Evidence References**:")
+        for ref in s.get("evidence_refs", []):
+            vals = ", ".join(ref.get("exact_values", []))
+            val_str = f" (exact: `{vals}`)" if vals else ""
+            lines.append(
+                f"  - `{ref.get('source_file', '')}` @ `{ref.get('locator', '')}`: {ref.get('claim_or_fact', '')}{val_str}"
+            )
+        if s.get("uncertainties"):
+            lines.append("- **Uncertainties**:")
+            for u in s["uncertainties"]:
+                lines.append(f"  - {u}")
+        lines.append("")
+    md_path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Build an academic .pptx from declarative deck_spec.json and template.")
+    parser.add_argument("--spec", required=True, help="Path to deck_spec.json.")
+    parser.add_argument("--template", default=None, help="Optional path to real .pptx template (overrides spec.meta.template_path).")
+    parser.add_argument("--out-pptx", required=True, help="Path to output .pptx file.")
+    parser.add_argument("--work-dir", default=None, help="Work directory for versions/, evidence_map.json, and version_ledger.json.")
+    parser.add_argument("--keep-template-slides", action="store_true", help="Keep pre-existing slides in template instead of clearing them.")
+    args = parser.parse_args()
+
+    spec_path = Path(args.spec)
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    meta = spec.get("meta", {})
+    slides_cfg = spec.get("slides", [])
+    if not slides_cfg:
+        print(json.dumps({"status": "error", "error": "deck_spec.json has no slides"}))
+        return 2
+
+    template_path_str = args.template or meta.get("template_path")
+    template_used = None
+    if template_path_str and Path(template_path_str).exists():
+        prs = Presentation(str(template_path_str))
+        template_used = str(template_path_str)
+        if not args.keep_template_slides and len(prs.slides) > 0:
+            remove_all_slides(prs)
+    else:
+        prs = Presentation()
+        prs.slide_width = Inches(13.333)
+        prs.slide_height = Inches(7.5)
+
+    evidence_slides: List[Dict[str, Any]] = []
+    for idx, scfg in enumerate(slides_cfg, start=1):
+        rec = add_slide_from_spec(prs, scfg, meta, spec_dir=spec_path.parent)
+        rec["slide_number"] = idx
+        evidence_slides.append(rec)
+
+    out_pptx = Path(args.out_pptx)
+    out_pptx.parent.mkdir(parents=True, exist_ok=True)
+    prs.save(str(out_pptx))
+
+    work_dir = Path(args.work_dir) if args.work_dir else out_pptx.parent
+    versions_dir = work_dir / "versions"
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    v1_snapshot = versions_dir / "v1.pptx"
+    shutil.copy2(out_pptx, v1_snapshot)
+
+    now = datetime.now(timezone.utc).isoformat()
+    evidence_map = {
+        "case_id": meta.get("case_id", ""),
+        "deck_version": "v1",
+        "generated_at": now,
+        "template_used": template_used,
+        "source_files": sorted(
+            {
+                ref.get("source_file", "")
+                for s in evidence_slides
+                for ref in s.get("evidence_refs", [])
+                if ref.get("source_file")
+            }
+        ),
+        "slides": evidence_slides,
+    }
+    ev_json_path = work_dir / "evidence_map.json"
+    ev_md_path = work_dir / "evidence_map.md"
+    ev_json_path.write_text(json.dumps(evidence_map, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_evidence_markdown(evidence_map, ev_md_path)
+
+    ledger_path = work_dir / "version_ledger.json"
+    ledger = {
+        "case_id": meta.get("case_id", ""),
+        "current_version": "v1",
+        "versions": [
+            {
+                "version": "v1",
+                "created_at": now,
+                "snapshot_path": str(v1_snapshot),
+                "output_path": str(out_pptx),
+                "slide_count": len(prs.slides),
+                "template_used": template_used,
+                "action": "initial_build_from_spec",
+                "spec_path": str(spec_path),
+            }
+        ],
+    }
+    ledger_path.write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    print(
+        json.dumps(
+            {
+                "status": "ok",
+                "out_pptx": str(out_pptx),
+                "snapshot_v1": str(v1_snapshot),
+                "slide_count": len(prs.slides),
+                "template_used": template_used,
+                "evidence_map_json": str(ev_json_path),
+                "evidence_map_md": str(ev_md_path),
+                "version_ledger": str(ledger_path),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

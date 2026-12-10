@@ -1,0 +1,26 @@
+{
+  "edit_round": "v1_to_v2_compress_method",
+  "rationale": "Compress Slide 2 bullets for a tighter 5-minute conference pace and clarify paired t-test note on Slide 3 without touching Slides 1 or 4.",
+  "preserve_master_invariant": true,
+  "operations": [
+    {
+      "op": "replace_bullets",
+      "slide_index": 2,
+      "bullets": [
+        "Problem: O(N^2) attention OOMs for N > 4096 atoms.",
+        "Local: 3D spatial cutoff r_c = 6.5 A.",
+        "Global: K = 16 learnable virtual anchor nodes."
+      ],
+      "preserve_run_style": true,
+      "reason": "Tighten Slide 2 wording for fast conference scanning while preserving exact symbols and values.",
+      "evidence_ref": "sample_paper_excerpt.md Sections 1-2"
+    },
+    {
+      "op": "update_notes",
+      "slide_index": 3,
+      "new_text": "[Role: main_results | Est: 110s]\nEmphasize statistical significance: paired t-test across 5 seeds yields p = 0.0042 (1.84 -> 1.79 meV/atom) alongside 54.5% latency and 62.0% memory savings.",
+      "reason": "Add explicit statistical test details into speaker notes.",
+      "evidence_ref": "sample_paper_excerpt.md Section 3"
+    }
+  ]
+}

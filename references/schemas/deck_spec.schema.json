@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://academic-ppt-skill.local/schemas/deck_spec.schema.json",
+  "title": "Academic PPT Declarative Deck Specification",
+  "description": "Declarative blueprint for template-locked academic slide generation with slide-level evidence binding.",
+  "type": "object",
+  "required": ["meta", "slides"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["title", "audience", "language"],
+      "properties": {
+        "case_id": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "authors": { "type": "string" },
+        "affiliation": { "type": "string" },
+        "date": { "type": "string" },
+        "audience": {
+          "type": "string",
+          "description": "Target audience, e.g., advisor, thesis_committee, peer_conference, grant_review, lab_meeting"
+        },
+        "duration_minutes": { "type": ["number", "null"] },
+        "target_slide_count": { "type": ["integer", "null"] },
+        "paper_type": {
+          "type": "string",
+          "enum": ["empirical", "survey", "theoretical", "methods", "mixed", "unknown"]
+        },
+        "language": { "type": "string", "description": "zh-CN, en-US, bilingual, etc." },
+        "template_path": { "type": ["string", "null"] },
+        "font_policy": {
+          "type": "object",
+          "properties": {
+            "preserve_template_fonts": { "type": "boolean", "default": true },
+            "fallback_latin": { "type": "string", "default": "DejaVu Sans" },
+            "fallback_cjk": { "type": "string", "default": "Noto Sans CJK SC" }
+          }
+        }
+      }
+    },
+    "slides": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["slide_id", "role", "title", "evidence_refs"],
+        "properties": {
+          "slide_id": { "type": "string", "description": "Stable semantic ID, e.g. S01_title, S04_main_results" },
+          "role": {
+            "type": "string",
+            "enum": [
+              "title",
+              "outline",
+              "motivation",
+              "background",
+              "problem_statement",
+              "method_overview",
+              "method_detail",
+              "experimental_setup",
+              "main_results",
+              "ablation_analysis",
+              "case_study",
+              "discussion",
+              "limitations",
+              "conclusion",
+              "references",
+              "backup"
+            ]
+          },
+          "layout_idx": { "type": ["integer", "null"], "description": "Preferred slide_layout index from template_profile.json" },
+          "layout_name": { "type": ["string", "null"], "description": "Optional fallback match by layout name" },
+          "title": { "type": "string", "description": "Claim-driven academic title (not generic label)" },
+          "subtitle": { "type": ["string", "null"] },
+          "key_takeaway": { "type": ["string", "null"], "description": "Optional 1-line synthesis callout" },
+          "bullets": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                { "type": "string" },
+                {
+                  "type": "object",
+                  "required": ["text"],
+                  "properties": {
+                    "text": { "type": "string" },
+                    "level": { "type": "integer", "minimum": 0, "maximum": 2, "default": 0 },
+                    "bold_prefix": { "type": "string" }
+                  }
+                }
+              ]
+            }
+          },
+          "columns": {
+            "type": "array",
+            "description": "Optional 2-column content split for comparison/method-vs-result layouts",
+            "items": {
+              "type": "object",
+              "required": ["heading", "bullets"],
+              "properties": {
+                "heading": { "type": "string" },
+                "bullets": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
+          "visual": {
+            "type": ["object", "null"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["image_file", "native_table", "native_chart", "placeholder_missing"]
+              },
+              "path": { "type": ["string", "null"], "description": "Path to cropped original figure or generated chart PNG" },
+              "provenance": {
+                "type": "string",
+                "enum": ["original_figure_crop", "replotted_from_exact_table", "native_table_from_source", "missing_source_flagged"]
+              },
+              "source_label": { "type": "string", "description": "e.g., Fig. 3 (p. 6) or Table 2 (results.csv)" },
+              "caption": { "type": "string", "description": "Exact figure/table caption with units & citation" },
+              "table_data": {
+                "type": "object",
+                "properties": {
+                  "headers": { "type": "array", "items": { "type": "string" } },
+                  "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } }
+                }
+              },
+              "chart_data": {
+                "type": "object",
+                "properties": {
+                  "chart_type": { "type": "string", "enum": ["column_clustered", "bar_clustered", "line"] },
+                  "categories": { "type": "array", "items": { "type": "string" } },
+                  "series": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["name", "values"],
+                      "properties": {
+                        "name": { "type": "string" },
+                        "values": { "type": "array", "items": { "type": "number" } }
+                      }
+                    }
+                  },
+                  "unit": { "type": "string" }
+                }
+              }
+            }
+          },
+          "citation_footer": { "type": ["string", "null"], "description": "Compact slide-level source citation" },
+          "speaker_notes": { "type": "string", "description": "Spoken narrative, transitions, and timing cue" },
+          "estimated_seconds": { "type": ["integer", "null"] },
+          "evidence_refs": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["source_file", "locator", "claim_or_fact"],
+              "properties": {
+                "source_file": { "type": "string" },
+                "locator": { "type": "string", "description": "e.g., p.4 Section 3.2, Table 1 row 3, Fig. 2" },
+                "claim_or_fact": { "type": "string" },
+                "exact_values": { "type": "array", "items": { "type": "string" } },
+                "confidence": { "type": "string", "enum": ["verified_exact", "paraphrased_from_source", "uncertain_source_gap"] }
+              }
+            }
+          },
+          "uncertainties": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

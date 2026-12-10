@@ -1,0 +1,34 @@
+{
+  "_example_notice": "ILLUSTRATIVE PREVIEW ONLY - NOT AN OFFICIAL CASE OUTPUT",
+  "case_id": "example-synthetic-001",
+  "status": "completed",
+  "generated_at": "2026-12-10T00:00:00+00:00",
+  "deliverables": {
+    "pptx_path": "/app/output/presentation.pptx",
+    "pdf_preview_path": "/app/output/qa/render/presentation.pdf",
+    "png_preview_paths": [
+      "/app/output/qa/render/slides_png/slide-001.png",
+      "/app/output/qa/render/slides_png/slide-002.png",
+      "/app/output/qa/render/slides_png/slide-003.png",
+      "/app/output/qa/render/slides_png/slide-004.png"
+    ],
+    "contact_sheet_path": "/app/output/qa/render/contact_sheet.png",
+    "evidence_map_path": "/app/output/audit/evidence_map.json",
+    "version_ledger_path": "/app/output/audit/version_ledger.json",
+    "qa_report_path": "/app/output/qa/qa_report.json"
+  },
+  "summary": {
+    "slide_count": 4,
+    "current_version": "v2",
+    "render_status": "ok",
+    "qa_structural_status": "PASS",
+    "qa_error_count": 0,
+    "qa_warning_count": 0
+  },
+  "sources": [
+    "sample_paper_excerpt.md"
+  ],
+  "uncertainties": [
+    "Slide 4: Fig. 2 (force-field trajectory curves) referenced in Section 4 is not provided in sample_paper_excerpt.md."
+  ]
+}

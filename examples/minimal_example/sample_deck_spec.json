@@ -1,0 +1,118 @@
+{
+  "meta": {
+    "case_id": "example-synthetic-001",
+    "title": "Adaptive Sparse Attention for Long-Context Molecular Graphs",
+    "subtitle": "Minimal Illustrative Deck [EXAMPLE ONLY]",
+    "authors": "A. Lin, B. Zhao",
+    "affiliation": "Synthetic Example Lab",
+    "date": "2026",
+    "audience": "peer_conference",
+    "duration_minutes": 5,
+    "target_slide_count": 4,
+    "paper_type": "empirical",
+    "language": "en-US",
+    "template_path": null
+  },
+  "slides": [
+    {
+      "slide_id": "S01_title",
+      "role": "title",
+      "title": "Adaptive Sparse Attention for Long-Context Molecular Graphs",
+      "subtitle": "Reducing O(N^2) Memory & Latency Without Sacrificing Energy Accuracy",
+      "speaker_notes": "Introduce the title, authors, and core thesis: RGSA cuts latency by 54.5% and memory by 62.0% on long-context molecular graphs.",
+      "estimated_seconds": 25,
+      "evidence_refs": [
+        {
+          "source_file": "sample_paper_excerpt.md",
+          "locator": "Header & Section 3",
+          "claim_or_fact": "Paper title, authors, and headline latency/memory reductions",
+          "exact_values": ["54.5%", "62.0%"],
+          "confidence": "verified_exact"
+        }
+      ]
+    },
+    {
+      "slide_id": "S02_method",
+      "role": "method_overview",
+      "title": "RGSA Pairs 6.5 A Spatial Cutoffs with 16 Long-Range Virtual Anchors",
+      "bullets": [
+        { "bold_prefix": "Bottleneck:", "text": "Full attention scales O(N^2) and OOMs on biomolecular complexes with N > 4096 atoms." },
+        { "bold_prefix": "Local Branch:", "text": "3D spatial cutoff neighborhoods with radius r_c = 6.5 A capture short-range interactions." },
+        { "bold_prefix": "Global Branch:", "text": "K = 16 learnable virtual anchor nodes propagate long-range electrostatic context." }
+      ],
+      "citation_footer": "Source: sample_paper_excerpt.md, Sec. 1-2",
+      "speaker_notes": "Explain why standard graph transformers hit memory limits above 4096 atoms, then walk through the two RGSA branches.",
+      "estimated_seconds": 80,
+      "evidence_refs": [
+        {
+          "source_file": "sample_paper_excerpt.md",
+          "locator": "Sections 1-2",
+          "claim_or_fact": "O(N^2) scaling above 4096 atoms; RGSA uses r_c = 6.5 A and K = 16 anchors",
+          "exact_values": ["4096", "6.5", "16"],
+          "confidence": "verified_exact"
+        }
+      ]
+    },
+    {
+      "slide_id": "S03_results",
+      "role": "main_results",
+      "title": "RGSA Cuts Latency 54.5% and Memory 62.0% While Lowering Energy MAE to 1.79 meV/atom",
+      "bullets": [
+        "QM-Large benchmark (N = 5200 complexes, 5 random seeds).",
+        "Energy MAE improves from 1.84 to 1.79 meV/atom (p = 0.0042).",
+        "Peak GPU memory drops from 21.6 GB to 8.2 GB; latency from 142.5 ms to 64.8 ms."
+      ],
+      "visual": {
+        "kind": "native_table",
+        "provenance": "native_table_from_source",
+        "source_label": "Table 1",
+        "caption": "QM-Large benchmark comparison (N = 5200 complexes, exact source values).",
+        "table_data": {
+          "headers": ["Model", "MAE (meV/atom)", "Memory (GB)", "Latency (ms)"],
+          "rows": [
+            ["Full-Attention Baseline", "1.84", "21.6", "142.5"],
+            ["k-NN Graph Transformer", "2.11", "9.4", "71.2"],
+            ["RGSA (Ours)", "1.79", "8.2", "64.8"]
+          ]
+        }
+      },
+      "citation_footer": "Source: sample_paper_excerpt.md, Table 1 & Sec. 3",
+      "speaker_notes": "Highlight Table 1: RGSA outperforms both Full-Attention and k-NN baselines across accuracy, memory, and latency.",
+      "estimated_seconds": 110,
+      "evidence_refs": [
+        {
+          "source_file": "sample_paper_excerpt.md",
+          "locator": "Section 3, Table 1",
+          "claim_or_fact": "Exact MAE, peak memory, latency, and p-value across 5 seeds",
+          "exact_values": ["5200", "1.84", "1.79", "21.6", "8.2", "142.5", "64.8", "54.5%", "62.0%", "0.0042"],
+          "confidence": "verified_exact"
+        }
+      ]
+    },
+    {
+      "slide_id": "S04_limitations",
+      "role": "limitations",
+      "title": "Current Scope Boundaries and Honest Missing-Visual Disclosure",
+      "bullets": [
+        "Disordered solvent interfaces with dynamic cutoffs beyond 12.0 A remain unevaluated.",
+        "Manuscript Fig. 2 (force-field trajectory curves) is absent from this excerpt and not fabricated.",
+        "Next step: benchmark dynamic-radius anchor schedules on solvated protein assemblies."
+      ],
+      "citation_footer": "Source: sample_paper_excerpt.md, Sec. 4",
+      "speaker_notes": "Close transparently on scope boundaries and explicitly disclose that Fig. 2 was not provided in the excerpt.",
+      "estimated_seconds": 65,
+      "evidence_refs": [
+        {
+          "source_file": "sample_paper_excerpt.md",
+          "locator": "Section 4",
+          "claim_or_fact": "Solvent interface cutoff boundary (>12.0 A) and missing Fig. 2 disclosure",
+          "exact_values": ["12.0"],
+          "confidence": "verified_exact"
+        }
+      ],
+      "uncertainties": [
+        "Fig. 2 (force-field trajectory curves) referenced in Section 4 is not provided in sample_paper_excerpt.md."
+      ]
+    }
+  ]
+}

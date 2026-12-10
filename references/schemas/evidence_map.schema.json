@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://academic-ppt-skill.local/schemas/evidence_map.schema.json",
+  "title": "Slide-Level Evidence and Provenance Map",
+  "description": "Machine-verifiable mapping from every slide claim, number, and visual back to original research materials.",
+  "type": "object",
+  "required": ["case_id", "deck_version", "generated_at", "slides"],
+  "properties": {
+    "case_id": { "type": "string" },
+    "deck_version": { "type": "string" },
+    "generated_at": { "type": "string" },
+    "source_files": { "type": "array", "items": { "type": "string" } },
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["slide_number", "slide_id", "role", "title", "evidence_refs"],
+        "properties": {
+          "slide_number": { "type": "integer", "minimum": 1 },
+          "slide_id": { "type": "string" },
+          "role": { "type": "string" },
+          "title": { "type": "string" },
+          "visual_provenance": { "type": ["object", "null"] },
+          "evidence_refs": { "type": "array", "items": { "type": "object" } },
+          "uncertainties": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}
