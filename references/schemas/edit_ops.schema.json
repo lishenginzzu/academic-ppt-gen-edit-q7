@@ -46,6 +46,7 @@
           "shape_name": { "type": ["string", "null"], "description": "Exact shape name from deck_inventory.json" },
           "shape_id": { "type": ["integer", "null"], "description": "Exact shape_id from deck_inventory.json" },
           "placeholder_idx": { "type": ["integer", "null"], "description": "Placeholder idx if targeting a template placeholder" },
+          "match_text": { "type": ["string", "null"], "description": "Optional unique text substring to locate a shape (including shapes inside GroupShapes)" },
           "old_text": { "type": ["string", "null"], "description": "Exact substring to match for replace_substring" },
           "new_text": { "type": ["string", "null"] },
           "left_in": { "type": ["number", "null"] },

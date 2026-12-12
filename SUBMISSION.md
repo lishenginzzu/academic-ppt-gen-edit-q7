@@ -31,9 +31,9 @@
 |---|---|---|
 | Stage 1 盘点与早落盘 | `scripts/inspect_workspace.py` | 一键读取 `/input/case.json`、`task.md`、`environment/resources.yaml`，对所有原始输入文件计算 SHA-256 哈希，识别依赖与系统字体（`fc-list`），并立即初始化保留 `case_id` 与全部 `output_contract` 字段的 `/app/output/result.json` 断点。 |
 | Stage 2 解析 | `scripts/extract_sources.py` & `scripts/inspect_pptx.py` | 真实解析 PDF 文本（带页码锚点）、CSV/XLSX 数据表与嵌入图像，并支持高 DPI 区域裁切；深度剖析 `.pptx` 模板母版、全部 `slide_layout` 占位符几何、主题色/字体与既有页面形状树及规范化 XML 哈希。 |
-| Stage 3A 生成 | `scripts/build_deck.py` | 依据声明式 `deck_spec.json` 与真实 `.pptx` 模板生成可编辑演示稿：优先绑定模板真实占位符、锁纵横比插图、生成原生表格/图表或诚实的缺图提示；自动保存 `versions/v1.pptx` 快照，输出逐页 `evidence_map.json/.md` 与 `version_ledger.json`。 |
-| Stage 3B 手术刀编辑 | `scripts/edit_deck.py` | 依据 `edit_ops.json` 对指定页面/形状执行局部编辑（含精确子串替换 `replace_substring`、边界安全几何微调 `move_resize_shape`、标题/要点/备注/表格/插图/页序调整），保留 Run 样式；**内置 Protected-Token Guard（阻止非证据授权的文字润色静默改动数字/百分比/图表编号）**；编辑前后通过规范化 OpenXML SHA-256 哈希校验 Slide Master 与所有未修改页面零连带破坏，生成 `diff_*.json/.md`、版本快照与一键回退清单。 |
-| Stage 4 渲染与双重 QA | `scripts/verify_deck.py` | 使用隔离配置文件调用 LibreOffice 真实导出 PDF 并栅格化逐页 PNG 与 `contact_sheet.png`；自动检查页数、时长总和偏差、越界、重叠、文本溢出、图片纵横比、容器缺失字体、演讲备注、小数证据锚定及**引用的图/表/式编号是否真实存在于来源文本**；**支持修改前后 PDF 像素级作用域比对（Pixel-Diff Scope Audit）**，双重证明未修改页面零视觉变化且局部改动未撑爆边界。 |
+| Stage 3A 生成 | `scripts/build_deck.py` | 依据声明式 `deck_spec.json` 与真实 `.pptx` 模板生成可编辑演示稿：**自动提取模板真实主题色（`accent1/accent2/dk1/lt2`）用于表格表头、Takeaway 强调条与 300 DPI 出版级 `academic_chart`（支持误差棒与数据标签，无 matplotlib 时自动回退原生图表）**，优先绑定模板真实占位符、数值列右对齐、锁纵横比插图、支持结构化演讲备注（`transition/emphasis/backup_qa`）；自动保存 `versions/v1.pptx` 快照，输出逐页 `evidence_map.json/.md` 与 `version_ledger.json`。 |
+| Stage 3B 手术刀编辑 | `scripts/edit_deck.py` | 依据 `edit_ops.json` 对指定页面/形状（**递归支持组合形状 GroupShape 及 `match_text` 精准定位**）执行局部编辑；`replace_substring` 优先在原 Run/段落内原地替换以完整保留多段与粗体/颜色样式；**内置 Protected-Token Guard（阻止非证据授权的文字润色静默改动数字/百分比/图表编号）**；编辑前后通过规范化 OpenXML SHA-256 哈希校验 Slide Master 与所有未修改页面零连带破坏，生成 `diff_*.json/.md`、版本快照与一键回退清单。 |
+| Stage 4 渲染与双重 QA | `scripts/verify_deck.py` | 使用隔离配置文件调用 LibreOffice 真实导出 PDF 并栅格化逐页 PNG 与 `contact_sheet.png`；自动检查页数、时长总和偏差、越界、重叠、文本溢出、图片纵横比、容器缺失字体、**空泛标题拦截（`GENERIC_TITLE_WARNING`）**、演讲备注充实度、小数证据锚定及引用的图/表/式编号存在性（`CITATION_NOT_IN_SOURCE`）；支持修改前后 PDF 像素级作用域比对（双后端 + 抗锯齿容差），双重证明未修改页面零视觉变化且局部改动未撑爆边界。 |
 | Stage 5 契约组装 | `scripts/assemble_result.py` | 读取原始 `/input/case.json` 的 `output_contract` 与 `case_id`，校验所有实际产物文件存在且非空，如实汇总 `status`、`sources`、`evidence_mapping`、`changes` 与 `uncertainties`，输出合法的 `/app/output/result.json`。 |
 
 ### 2. 输入、输出与适用条件

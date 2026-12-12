@@ -573,6 +573,7 @@ def audit_deck(
         notes_text = ""
         if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
             notes_text = slide.notes_slide.notes_text_frame.text.strip()
+        notes_body = re.sub(r"^\[Role:[^\]]*\]\s*", "", notes_text).strip()
         if not notes_text:
             issues.append(
                 {
@@ -582,11 +583,37 @@ def audit_deck(
                     "message": f"Slide {s_idx} has empty speaker notes.",
                 }
             )
+        elif s_idx >= 2 and len(notes_body) < 12:
+            issues.append(
+                {
+                    "severity": "WARNING",
+                    "code": "THIN_SPEAKER_NOTES",
+                    "slide": s_idx,
+                    "message": f"Slide {s_idx} speaker notes body is too short ({len(notes_body)} chars); add transition/emphasis cues.",
+                }
+            )
+
+        slide_title = slide.shapes.title.text.strip() if slide.shapes.title else ""
+        generic_labels = {
+            "introduction", "background", "motivation", "method", "methods", "methodology",
+            "experiment", "experiments", "results", "main results", "discussion", "conclusion",
+            "conclusions", "summary", "limitations", "ablation",
+            "引言", "背景", "研究背景", "方法", "研究方法", "实验", "实验设置", "实验结果", "结果", "讨论", "结论", "总结", "局限性",
+        }
+        if s_idx >= 2 and slide_title.lower().rstrip(":：.。") in generic_labels:
+            issues.append(
+                {
+                    "severity": "WARNING",
+                    "code": "GENERIC_TITLE_WARNING",
+                    "slide": s_idx,
+                    "message": f"Slide {s_idx} title '{slide_title}' is a generic section label; replace with a concise, evidence-grounded claim.",
+                }
+            )
 
         slide_summaries.append(
             {
                 "slide_index": s_idx,
-                "title": slide.shapes.title.text.strip() if slide.shapes.title else "",
+                "title": slide_title,
                 "total_text_chars": sum(len(x) for x in slide_text_parts),
                 "notes_chars": len(notes_text),
             }

@@ -7,6 +7,19 @@ description: Generate, locally edit, insert verified figures/tables into, and it
 
 This Skill provides a deterministic, evidence-grounded 6-stage pipeline and bundled Python CLI toolset (`scripts/`) for generating and surgically editing academic `.pptx` decks under strict template, scientific-fact, rendering, and version-traceability constraints.
 
+## Quick Mode Decision & Non-Negotiable Quality Gate
+| Case Input | Mode | Pipeline |
+|---|---|---|
+| Research material + real `.pptx` template (no starting deck) | **Mode A (Generate)** | Stage 1 → Stage 2 → Stage 3A (`build_deck.py`) → Stage 4 (`verify_deck.py`) → 1 polish round (`edit_deck.py` if any warning/error) → Stage 5 (`assemble_result.py`) |
+| Existing starting `.pptx` deck + edit/adapt instructions | **Mode B (Surgical Edit)** | Stage 1 → Stage 2 (`inspect_pptx.py` on starting deck) → Stage 3B (baseline PDF + `edit_deck.py`) → Stage 4 (`verify_deck.py --before-pdf ...`) → Stage 5 (`assemble_result.py`) |
+
+Before finishing ANY case, verify all 5 items:
+1. **Exact constraints**: slide count, audience, language, and duration pacing (`Est: Ns` sums near `duration_minutes × 60`).
+2. **Assertion-evidence titles & structured notes**: zero generic labels (`"Method"`, `"Results"`, `"实验结果"`); every slide has structured `notes` (`transition`, `emphasis`, `backup_qa`) or rich `speaker_notes`.
+3. **Zero fabrication & template fidelity**: exact numbers/units/citations; real template theme colors inherited automatically; original figures cropped at high DPI (never redrawn by eye) and exact data tables rendered as styled native tables or 300 DPI `academic_chart`.
+4. **Dual verification**: real LibreOffice PDF + PNG rendering (`contact_sheet.png` visually checked) with zero `ERROR` findings; on edits, BOTH OpenXML hash invariance AND PDF pixel-diff scope audit pass.
+5. **Contract-safe `result.json`**: `case_id`, all original `output_contract` fields, `source_provenance` (via `--intake-report`), honest `status`, `uncertainties`, and verified file paths.
+
 ## Scope & Boundaries
 - **In Scope**: Academic slide planning and generation from real research materials (PDF, Markdown, CSV/XLSX tables, figures); template-locked `.pptx` assembly; surgical local editing (compress/expand, audience/language rewrite, figure/table update, slide reorder/insert/delete) with master & untouched-slide invariance verification; real PDF/PNG rendering and layout QA; slide-level evidence mapping; version diffing and rollback; contract-safe `result.json` output.
 - **Out of Scope**: Literature surveys beyond provided materials, inventing custom statistical/visualization algorithms from unprovided raw data, standalone manuscript polishing, or PowerPoint application development.
@@ -75,7 +88,8 @@ If the case supplies a starting deck to edit, profile it too (`--out /app/work/s
 ### Stage 3A: Generate New Academic Deck (Template-Locked)
 Consult `references/slide_archetypes.json` and `references/academic_design_rules.md` to design `/app/work/deck_spec.json` conforming to `references/schemas/deck_spec.schema.json`:
 - Match the case's exact `slide_count`, `audience`, `duration_minutes`, and `language`.
-- Assign each slide a `role`, claim-driven `title`, valid `layout_idx` from `template_profile.json`, concise bullets (≤ 5 bullets; ≤ 16 EN words or ≤ 42 ZH chars/bullet), verified `visual` (`original_figure_crop` | `replotted_from_exact_table` | `native_table_from_source` | `missing_source_flagged`), `speaker_notes` with pacing, and `evidence_refs` with verbatim `exact_values`.
+- Assign each slide a `role`, **claim-driven `title`** (avoid empty labels like `"Method"` or `"Results"`), valid `layout_idx` from `template_profile.json`, concise bullets (≤ 5 bullets; ≤ 16 EN words or ≤ 42 ZH chars/bullet), verified `visual` (`image_file` with `original_figure_crop` | `native_table` with right-aligned numbers & template theme header | `academic_chart` for 300 DPI theme-matched publication chart with optional `error_bars` from exact tables | `native_chart` | `placeholder_missing`), structured `notes` (`{"transition", "emphasis", "backup_qa"}`) with `estimated_seconds`, and `evidence_refs` with verbatim `exact_values`.
+- `build_deck.py` automatically extracts the template's real `accent1 / accent2 / dk1 / lt2` theme colors so tables, takeaways, and `academic_chart` visuals harmonize with the institutional master.
 
 Build `v1` and generate `evidence_map.json` + `evidence_map.md` + `versions/v1.pptx`:
 ```bash
@@ -109,7 +123,7 @@ python "$SKILL_DIR/scripts/edit_deck.py" \
 
 **Verify the Invariance & Protected-Token Guards**:
 - **Protected-Token Guard**: `edit_deck.py` automatically blocks cosmetic/local text edits (`update_title`, `replace_shape_text`, `replace_substring`, `replace_bullets`, `update_table_cell`) that silently alter numbers, percentages, decimals, or `Fig./Table/Eq.` citations unless `allow_fact_change: true` AND an explicit `evidence_ref` are provided.
-- **Fine-Grained Ops**: Prefer `replace_substring` (exact `old_text` match) for targeted phrase fixes and `move_resize_shape` for safe bounded geometry fixes rather than rewriting whole textboxes.
+- **Fine-Grained Ops**: Prefer `replace_substring` (exact `old_text` match with **in-place paragraph/run style preservation** — keeps bold prefixes, bullet levels, and inline colors intact!) and `move_resize_shape` for safe bounded geometry fixes rather than rewriting whole textboxes. Both `inspect_pptx.py` and `edit_deck.py` recursively support shapes nested inside `GroupShape`s, and `find_target_shape` supports `shape_id`, `placeholder_idx`, `shape_name`, or `match_text`.
 - `invariance_checks.master_xml_preserved` MUST be `true`.
 - `invariance_checks.untouched_slides_preserved` MUST be `true`.
 - Review generated `/app/work/diff_<edit_round>.md` and `rollback_manifest.json`.
@@ -139,7 +153,7 @@ When auditing a **local edit** (unchanged slide count/order), also pass `--befor
 
 Check `/app/output/qa/qa_report.md` and visually inspect `contact_sheet.png` (and any flagged slide PNGs):
 - Fix all `ERROR` findings (`SLIDE_BUDGET_VIOLATION`, `SHAPE_OVERLAP`, `SHAPE_OUT_OF_BOUNDS`, `MISSING_EVIDENCE_REF`) via `edit_deck.py` and re-run `verify_deck.py`.
-- Review `WARNING` findings (`POSSIBLE_TEXT_OVERFLOW`, `IMAGE_ASPECT_DISTORTION`, `FONT_MISSING_IN_CONTAINER`, `UNGROUNDED_DECIMAL_NUMBER`, `CITATION_NOT_IN_SOURCE`). A `CITATION_NOT_IN_SOURCE` warning means a cited `Fig./Table/Eq.` number is absent from the extracted text and asset filenames — confirm it truly exists on the cited page (image-only figures/scanned PDFs may lack a text layer) before shipping.
+- Review `WARNING` findings (`POSSIBLE_TEXT_OVERFLOW`, `IMAGE_ASPECT_DISTORTION`, `FONT_MISSING_IN_CONTAINER`, `UNGROUNDED_DECIMAL_NUMBER`, `CITATION_NOT_IN_SOURCE`, `GENERIC_TITLE_WARNING`, `THIN_SPEAKER_NOTES`). Fix any `GENERIC_TITLE_WARNING` or `THIN_SPEAKER_NOTES` via `edit_deck.py` so every content slide carries a sharp academic claim and substantive delivery cues. A `CITATION_NOT_IN_SOURCE` warning means a cited `Fig./Table/Eq.` number is absent from the extracted text and asset filenames — confirm it truly exists on the cited page (image-only figures/scanned PDFs may lack a text layer) before shipping.
 
 ### Stage 5: Final Deliverables & Contract-Safe `result.json`
 Copy auditable artifacts (`evidence_map.json`, `evidence_map.md`, `version_ledger.json`, `rollback_manifest.json`, and `diff_*.md`) into `/app/output/audit/` and assemble `/app/output/result.json`:

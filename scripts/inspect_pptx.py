@@ -20,7 +20,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from lxml import etree
 from pptx import Presentation
@@ -132,11 +132,23 @@ def inspect_shape_fonts(shape: Any) -> Dict[str, Any]:
     return {"fonts": sorted(fonts), "sizes_pt": sorted(sizes_pt)}
 
 
+def iter_shapes_recursive(shapes: Any, group_path: str = "") -> List[Tuple[Any, str]]:
+    """Yield (shape, group_path) including leaf shapes nested inside GroupShapes."""
+    out: List[Tuple[Any, str]] = []
+    for sh in shapes:
+        if hasattr(sh, "shapes") and str(getattr(sh, "shape_type", "")).endswith("GROUP (6)"):
+            sub_path = f"{group_path}/{sh.name}" if group_path else sh.name
+            out.extend(iter_shapes_recursive(sh.shapes, sub_path))
+        else:
+            out.append((sh, group_path))
+    return out
+
+
 def inspect_slides(prs: Presentation) -> List[Dict[str, Any]]:
     slides_info: List[Dict[str, Any]] = []
     for s_idx, slide in enumerate(prs.slides, start=1):
         shapes_info: List[Dict[str, Any]] = []
-        for sh in slide.shapes:
+        for sh, grp_path in iter_shapes_recursive(slide.shapes):
             ph_idx = None
             if sh.is_placeholder:
                 try:
@@ -149,6 +161,7 @@ def inspect_slides(prs: Presentation) -> List[Dict[str, Any]]:
             entry: Dict[str, Any] = {
                 "shape_id": sh.shape_id,
                 "name": sh.name,
+                "group_path": grp_path or None,
                 "shape_type": str(sh.shape_type),
                 "is_placeholder": bool(sh.is_placeholder),
                 "placeholder_idx": ph_idx,

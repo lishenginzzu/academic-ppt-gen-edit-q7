@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from lxml import etree
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
@@ -28,6 +31,167 @@ from pptx.enum.chart import XL_CHART_TYPE
 from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
 from pptx.util import Inches, Pt
+
+
+def _hex_to_rgb(hex_str: str, fallback: Tuple[int, int, int]) -> RGBColor:
+    s = (hex_str or "").strip().lstrip("#")
+    if len(s) == 6 and all(c in "0123456789abcdefABCDEF" for c in s):
+        return RGBColor(int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+    return RGBColor(*fallback)
+
+
+def extract_theme_palette(prs: Presentation) -> Dict[str, Any]:
+    """Extract real template theme scheme colors (accent1/accent2/dk1/lt2) with academic defaults."""
+    raw: Dict[str, str] = {}
+    ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+    for master in prs.slide_masters:
+        for rel in master.part.rels.values():
+            if "theme" in rel.reltype:
+                try:
+                    root = etree.fromstring(rel.target_part.blob)
+                    clr = root.find(".//a:clrScheme", ns)
+                    if clr is not None:
+                        for child in clr:
+                            local = etree.QName(child).localname
+                            val_el = child[0] if len(child) else None
+                            if val_el is not None:
+                                h = val_el.get("val") or val_el.get("lastClr") or ""
+                                if len(h) == 6:
+                                    raw[local] = h.upper()
+                except Exception:
+                    pass
+                break
+        if raw:
+            break
+
+    accent1_hex = raw.get("accent1", "1F3A5F")
+    accent2_hex = raw.get("accent2", "2E6F95")
+    accent3_hex = raw.get("accent3", "4A7C59")
+    dk1_hex = raw.get("dk1", "222222")
+    lt2_hex = raw.get("lt2", "F2F5F9")
+    return {
+        "hex": {
+            "accent1": f"#{accent1_hex}",
+            "accent2": f"#{accent2_hex}",
+            "accent3": f"#{accent3_hex}",
+            "dk1": f"#{dk1_hex}",
+            "lt2": f"#{lt2_hex}",
+        },
+        "accent1": _hex_to_rgb(accent1_hex, (0x1F, 0x3A, 0x5F)),
+        "accent2": _hex_to_rgb(accent2_hex, (0x2E, 0x6F, 0x95)),
+        "accent3": _hex_to_rgb(accent3_hex, (0x4A, 0x7C, 0x59)),
+        "dk1": _hex_to_rgb(dk1_hex, (0x22, 0x22, 0x22)),
+        "lt2": _hex_to_rgb(lt2_hex, (0xF2, 0xF5, 0xF9)),
+    }
+
+
+def render_academic_chart_png(
+    cdata: Dict[str, Any], palette: Dict[str, Any], out_png: Path
+) -> Optional[Path]:
+    """Render a publication-grade 300 DPI matplotlib chart styled with the template palette."""
+    try:
+        import matplotlib  # type: ignore
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt  # type: ignore
+    except Exception:
+        return None
+
+    categories = [str(c) for c in (cdata.get("categories") or [])]
+    series_list = cdata.get("series") or []
+    if not categories or not series_list:
+        return None
+
+    plt.rcParams["axes.unicode_minus"] = False
+    plt.rcParams["font.sans-serif"] = [
+        "Noto Sans CJK SC",
+        "WenQuanYi Zen Hei",
+        "Microsoft YaHei",
+        "SimHei",
+        "DejaVu Sans",
+        "Arial",
+    ]
+
+    chart_type = cdata.get("chart_type", "column_clustered")
+    colors = [
+        palette["hex"]["accent1"],
+        palette["hex"]["accent2"],
+        palette["hex"]["accent3"],
+        "#7A6C5D",
+        "#8C4A4A",
+    ]
+    fig, ax = plt.subplots(figsize=(6.4, 4.0), dpi=300)
+    n_cat = len(categories)
+    n_ser = len(series_list)
+    x = list(range(n_cat))
+
+    if chart_type == "line":
+        for idx, s in enumerate(series_list):
+            vals = [float(v) for v in s.get("values", [])]
+            errs = s.get("error_bars")
+            col = colors[idx % len(colors)]
+            if errs and len(errs) == len(vals):
+                ax.errorbar(x, vals, yerr=[float(e) for e in errs], marker="o", linewidth=2.2, capsize=4, label=str(s.get("name", f"S{idx+1}")), color=col)
+            else:
+                ax.plot(x, vals, marker="o", linewidth=2.2, label=str(s.get("name", f"S{idx+1}")), color=col)
+            for xi, yi in zip(x, vals):
+                ax.annotate(f"{yi:g}", (xi, yi), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8.5, color="#222222")
+        ax.set_xticks(x)
+        ax.set_xticklabels(categories, fontsize=9.5)
+    elif chart_type == "bar_clustered":
+        bar_h = min(0.72 / max(1, n_ser), 0.36)
+        for idx, s in enumerate(series_list):
+            vals = [float(v) for v in s.get("values", [])]
+            errs = s.get("error_bars")
+            col = colors[idx % len(colors)]
+            offsets = [xi + (idx - (n_ser - 1) / 2.0) * bar_h for xi in x]
+            kwargs: Dict[str, Any] = {"height": bar_h * 0.9, "label": str(s.get("name", f"S{idx+1}")), "color": col}
+            if errs and len(errs) == len(vals):
+                kwargs["xerr"] = [float(e) for e in errs]
+                kwargs["capsize"] = 3
+            bars = ax.barh(offsets, vals, **kwargs)
+            for b, v in zip(bars, vals):
+                ax.text(b.get_width() + max(vals) * 0.015, b.get_y() + b.get_height() / 2.0, f"{v:g}", va="center", fontsize=8.5, color="#222222")
+        ax.set_yticks(x)
+        ax.set_yticklabels(categories, fontsize=9.5)
+        ax.invert_yaxis()
+    else:
+        bar_w = min(0.72 / max(1, n_ser), 0.42)
+        for idx, s in enumerate(series_list):
+            vals = [float(v) for v in s.get("values", [])]
+            errs = s.get("error_bars")
+            col = colors[idx % len(colors)]
+            offsets = [xi + (idx - (n_ser - 1) / 2.0) * bar_w for xi in x]
+            kwargs = {"width": bar_w * 0.9, "label": str(s.get("name", f"S{idx+1}")), "color": col}
+            if errs and len(errs) == len(vals):
+                kwargs["yerr"] = [float(e) for e in errs]
+                kwargs["capsize"] = 3
+            bars = ax.bar(offsets, vals, **kwargs)
+            ymax = max(vals) if vals else 1.0
+            for b, v in zip(bars, vals):
+                ax.text(b.get_x() + b.get_width() / 2.0, b.get_height() + ymax * 0.02, f"{v:g}", ha="center", va="bottom", fontsize=8.5, color="#222222")
+        ax.set_xticks(x)
+        ax.set_xticklabels(categories, fontsize=9.5)
+
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.grid(axis="x" if chart_type == "bar_clustered" else "y", linestyle="--", alpha=0.35)
+    ax.set_axisbelow(True)
+    if cdata.get("unit"):
+        if chart_type == "bar_clustered":
+            ax.set_xlabel(str(cdata["unit"]), fontsize=10)
+        else:
+            ax.set_ylabel(str(cdata["unit"]), fontsize=10)
+    if n_ser > 1:
+        ax.legend(frameon=False, fontsize=9, loc="best")
+    fig.tight_layout()
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(str(out_png), dpi=300, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+    return out_png
+
+
+_NUMERIC_CELL_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?(?:\s*[±+-]\s*\d+(?:\.\d+)?)?%?$")
 
 
 def remove_all_slides(prs: Presentation) -> None:
@@ -214,6 +378,9 @@ def add_visual_into_box(
     box_w: int,
     box_h: int,
     spec_dir: Path,
+    palette: Dict[str, Any],
+    chart_work_dir: Path,
+    slide_tag: str,
 ) -> Dict[str, Any]:
     """Render an image, native table, native chart, or honest missing-figure box inside bounds."""
     kind = visual.get("kind", "placeholder_missing")
@@ -261,26 +428,42 @@ def add_visual_into_box(
                     cell = tbl.cell(0, c_idx)
                     cell.text = str(h_text)
                     cell.fill.solid()
-                    cell.fill.fore_color.rgb = RGBColor(0x1F, 0x3A, 0x5F)
+                    cell.fill.fore_color.rgb = palette["accent1"]
                     for p in cell.text_frame.paragraphs:
                         p.font.bold = True
                         p.font.size = Pt(11)
                         p.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
                 row_offset = 1
             for r_idx, r_vals in enumerate(rows):
+                is_ours = bool(r_vals) and any(k in str(r_vals[0]).lower() for k in ("ours", "本文", "本方法"))
                 for c_idx in range(n_cols):
                     val = str(r_vals[c_idx]) if c_idx < len(r_vals) else ""
                     cell = tbl.cell(r_idx + row_offset, c_idx)
                     cell.text = val
                     if r_idx % 2 == 1:
                         cell.fill.solid()
-                        cell.fill.fore_color.rgb = RGBColor(0xF2, 0xF5, 0xF9)
+                        cell.fill.fore_color.rgb = palette["lt2"]
                     for p in cell.text_frame.paragraphs:
                         p.font.size = Pt(10.5)
-                        p.font.color.rgb = RGBColor(0x22, 0x22, 0x22)
+                        p.font.bold = is_ours
+                        p.font.color.rgb = palette["dk1"]
+                        if c_idx > 0 and _NUMERIC_CELL_RE.match(val.strip()):
+                            p.alignment = PP_ALIGN.RIGHT
         else:
             kind = "placeholder_missing"
             result_meta["status"] = "empty_table_fallback"
+
+    if kind == "academic_chart":
+        cdata = visual.get("chart_data") or {}
+        chart_png = render_academic_chart_png(cdata, palette, chart_work_dir / f"{slide_tag}_chart.png")
+        if chart_png and chart_png.exists():
+            l, t, w, h = fit_image_box(chart_png, box_left, box_top, box_w, content_h)
+            slide.shapes.add_picture(str(chart_png), l, t, width=w, height=h)
+            result_meta["resolved_path"] = str(chart_png)
+            result_meta["renderer"] = "matplotlib_300dpi"
+        else:
+            kind = "native_chart"
+            result_meta["renderer"] = "native_chart_fallback"
 
     if kind == "native_chart":
         cdata = visual.get("chart_data") or {}
@@ -341,6 +524,8 @@ def add_slide_from_spec(
     slide_cfg: Dict[str, Any],
     meta: Dict[str, Any],
     spec_dir: Path,
+    palette: Dict[str, Any],
+    chart_work_dir: Path,
 ) -> Dict[str, Any]:
     layout = find_layout(prs, slide_cfg)
     slide = prs.slides.add_slide(layout)
@@ -424,7 +609,9 @@ def add_slide_from_spec(
                 v_ph = bodies[1]
                 v_box = (v_ph.left, v_ph.top, v_ph.width, v_ph.height)
                 v_ph.text_frame.clear()
-                visual_meta = add_visual_into_box(slide, visual, *v_box, spec_dir=spec_dir)
+                visual_meta = add_visual_into_box(
+                    slide, visual, *v_box, spec_dir=spec_dir, palette=palette, chart_work_dir=chart_work_dir, slide_tag=slide_cfg.get("slide_id", "slide")
+                )
             else:
                 gap = Inches(0.28)
                 left_w = int(content_w * 0.46)
@@ -436,13 +623,15 @@ def add_slide_from_spec(
                     tb = slide.shapes.add_textbox(content_left, content_top, left_w, content_h)
                     write_bullets(tb.text_frame, bullets, preserve_template_fonts=preserve_fonts)
                 visual_meta = add_visual_into_box(
-                    slide, visual, content_left + left_w + gap, content_top, right_w, content_h, spec_dir=spec_dir
+                    slide, visual, content_left + left_w + gap, content_top, right_w, content_h,
+                    spec_dir=spec_dir, palette=palette, chart_work_dir=chart_work_dir, slide_tag=slide_cfg.get("slide_id", "slide"),
                 )
         elif visual:
             if bodies:
                 bodies[0].text_frame.clear()
             visual_meta = add_visual_into_box(
-                slide, visual, content_left, content_top, content_w, content_h, spec_dir=spec_dir
+                slide, visual, content_left, content_top, content_w, content_h,
+                spec_dir=spec_dir, palette=palette, chart_work_dir=chart_work_dir, slide_tag=slide_cfg.get("slide_id", "slide"),
             )
         elif bullets:
             if bodies:
@@ -464,11 +653,11 @@ def add_slide_from_spec(
             r0.text = "Takeaway: "
             r0.font.bold = True
             r0.font.size = Pt(11.5)
-            r0.font.color.rgb = RGBColor(0x1F, 0x3A, 0x5F)
+            r0.font.color.rgb = palette["accent1"]
             r1 = p.add_run()
             r1.text = takeaway
             r1.font.size = Pt(11.5)
-            r1.font.color.rgb = RGBColor(0x22, 0x22, 0x22)
+            r1.font.color.rgb = palette["dk1"]
 
     # 3. Citation footer (prefer template footer placeholder so master footer stays intact)
     citation = str(slide_cfg.get("citation_footer") or "").strip()
@@ -485,8 +674,20 @@ def add_slide_from_spec(
             p.font.size = Pt(9.5)
             p.font.color.rgb = RGBColor(0x66, 0x66, 0x66)
 
-    # 4. Speaker notes
-    notes = str(slide_cfg.get("speaker_notes") or "").strip()
+    # 4. Speaker notes (supports plain speaker_notes string and/or structured notes dict)
+    notes_chunks: List[str] = []
+    structured_notes = slide_cfg.get("notes")
+    if isinstance(structured_notes, dict):
+        if structured_notes.get("transition"):
+            notes_chunks.append(f"Transition: {structured_notes['transition']}")
+        if structured_notes.get("emphasis"):
+            notes_chunks.append(f"Emphasis: {structured_notes['emphasis']}")
+        if structured_notes.get("backup_qa"):
+            notes_chunks.append(f"Backup Q&A: {structured_notes['backup_qa']}")
+    plain_notes = str(slide_cfg.get("speaker_notes") or "").strip()
+    if plain_notes:
+        notes_chunks.append(plain_notes)
+    notes = "\n".join(notes_chunks).strip()
     est_sec = slide_cfg.get("estimated_seconds")
     if notes or est_sec:
         notes_slide = slide.notes_slide
@@ -567,17 +768,22 @@ def main() -> int:
         prs.slide_width = Inches(13.333)
         prs.slide_height = Inches(7.5)
 
+    out_pptx = Path(args.out_pptx)
+    out_pptx.parent.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(args.work_dir) if args.work_dir else out_pptx.parent
+    chart_work_dir = work_dir / "rendered_charts"
+    palette = extract_theme_palette(prs)
+
     evidence_slides: List[Dict[str, Any]] = []
     for idx, scfg in enumerate(slides_cfg, start=1):
-        rec = add_slide_from_spec(prs, scfg, meta, spec_dir=spec_path.parent)
+        rec = add_slide_from_spec(
+            prs, scfg, meta, spec_dir=spec_path.parent, palette=palette, chart_work_dir=chart_work_dir
+        )
         rec["slide_number"] = idx
         evidence_slides.append(rec)
 
-    out_pptx = Path(args.out_pptx)
-    out_pptx.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(out_pptx))
 
-    work_dir = Path(args.work_dir) if args.work_dir else out_pptx.parent
     versions_dir = work_dir / "versions"
     versions_dir.mkdir(parents=True, exist_ok=True)
     v1_snapshot = versions_dir / "v1.pptx"
@@ -631,6 +837,7 @@ def main() -> int:
                 "snapshot_v1": str(v1_snapshot),
                 "slide_count": len(prs.slides),
                 "template_used": template_used,
+                "theme_palette_hex": palette["hex"],
                 "evidence_map_json": str(ev_json_path),
                 "evidence_map_md": str(ev_md_path),
                 "version_ledger": str(ledger_path),

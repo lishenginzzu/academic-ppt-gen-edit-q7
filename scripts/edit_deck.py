@@ -33,12 +33,23 @@ def canonical_xml_hash(element: Any) -> str:
     return hashlib.sha256(etree.tostring(element, method="c14n2")).hexdigest()
 
 
+def iter_shapes_recursive(shapes: Any) -> List[Any]:
+    """Recursively collect leaf shapes including those nested inside GroupShapes."""
+    out: List[Any] = []
+    for sh in shapes:
+        if hasattr(sh, "shapes") and str(getattr(sh, "shape_type", "")).endswith("GROUP (6)"):
+            out.extend(iter_shapes_recursive(sh.shapes))
+        else:
+            out.append(sh)
+    return out
+
+
 def snapshot_deck_state(prs: Presentation) -> Dict[str, Any]:
     masters = [canonical_xml_hash(m.element) for m in prs.slide_masters]
     slides: List[Dict[str, Any]] = []
     for idx, slide in enumerate(prs.slides, start=1):
         shapes_text: Dict[str, str] = {}
-        for sh in slide.shapes:
+        for sh in iter_shapes_recursive(slide.shapes):
             if sh.has_text_frame:
                 shapes_text[f"{sh.shape_id}:{sh.name}"] = sh.text_frame.text
             elif sh.has_table:
@@ -64,13 +75,15 @@ def find_target_shape(slide: Any, op: Dict[str, Any]) -> Any:
     shape_id = op.get("shape_id")
     shape_name = op.get("shape_name")
     ph_idx = op.get("placeholder_idx")
+    match_text = op.get("match_text")
+    all_shapes = iter_shapes_recursive(slide.shapes)
 
     if shape_id is not None:
-        for sh in slide.shapes:
+        for sh in all_shapes:
             if sh.shape_id == int(shape_id):
                 return sh
     if ph_idx is not None:
-        for sh in slide.shapes:
+        for sh in all_shapes:
             if sh.is_placeholder:
                 try:
                     if sh.placeholder_format.idx == int(ph_idx):
@@ -78,12 +91,17 @@ def find_target_shape(slide: Any, op: Dict[str, Any]) -> Any:
                 except Exception:
                     pass
     if shape_name:
-        for sh in slide.shapes:
+        for sh in all_shapes:
             if sh.name == shape_name:
                 return sh
         lower_target = shape_name.lower()
-        for sh in slide.shapes:
+        for sh in all_shapes:
             if lower_target in sh.name.lower():
+                return sh
+    if match_text:
+        needle = str(match_text)
+        for sh in all_shapes:
+            if sh.has_text_frame and needle in sh.text_frame.text:
                 return sh
     return None
 
@@ -122,6 +140,30 @@ def apply_run_style(run: Any, style: Dict[str, Any]) -> None:
             run.font.color.rgb = style["rgb"]
         except Exception:
             pass
+
+
+def replace_substring_in_place(text_frame: Any, old_sub: str, new_sub: str, preserve_style: bool = True) -> None:
+    """Replace old_sub in-place inside the matching run/paragraph to preserve multi-paragraph & run styles."""
+    # Tier 1: exact match inside a single run (preserves every run's bold/italic/color/font and all paragraphs)
+    for p in text_frame.paragraphs:
+        for r in p.runs:
+            if old_sub in r.text:
+                r.text = r.text.replace(old_sub, new_sub, 1)
+                return
+    # Tier 2: match spans multiple runs within a single paragraph (preserves all other paragraphs & bullet level)
+    for p in text_frame.paragraphs:
+        if old_sub in p.text:
+            new_p_text = p.text.replace(old_sub, new_sub, 1)
+            if p.runs:
+                p.runs[0].text = new_p_text
+                for extra in p.runs[1:]:
+                    extra.text = ""
+            else:
+                p.text = new_p_text
+            return
+    # Tier 3: match spans multiple paragraphs -> fallback to full frame replacement preserving base run style
+    full_after = text_frame.text.replace(old_sub, new_sub, 1)
+    set_text_preserving_style(text_frame, full_after, preserve_style=preserve_style)
 
 
 def set_text_preserving_style(text_frame: Any, new_text: str, preserve_style: bool = True) -> None:
@@ -348,7 +390,7 @@ def apply_operations(
                 )
             full_after = full_before.replace(old_sub, new_sub, 1)
             token_audit = enforce_protected_tokens(idx, op_type, full_before, full_after, op, default_protected_guard)
-            set_text_preserving_style(sh.text_frame, full_after, preserve_style=preserve)
+            replace_substring_in_place(sh.text_frame, old_sub, new_sub, preserve_style=preserve)
         elif op_type == "replace_bullets":
             sh = find_target_shape(slide, op)
             if sh is None:

@@ -106,7 +106,7 @@
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": ["image_file", "native_table", "native_chart", "placeholder_missing"]
+                "enum": ["image_file", "native_table", "native_chart", "academic_chart", "placeholder_missing"]
               },
               "path": { "type": ["string", "null"], "description": "Path to cropped original figure or generated chart PNG" },
               "provenance": {
@@ -145,6 +145,15 @@
           },
           "citation_footer": { "type": ["string", "null"], "description": "Compact slide-level source citation" },
           "speaker_notes": { "type": "string", "description": "Spoken narrative, transitions, and timing cue" },
+          "notes": {
+            "type": "object",
+            "description": "Optional structured speaker notes for rigorous academic delivery",
+            "properties": {
+              "transition": { "type": "string" },
+              "emphasis": { "type": "string" },
+              "backup_qa": { "type": "string" }
+            }
+          },
           "estimated_seconds": { "type": ["integer", "null"] },
           "evidence_refs": {
             "type": "array",
