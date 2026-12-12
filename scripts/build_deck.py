@@ -28,7 +28,7 @@ from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE
-from pptx.enum.shapes import PP_PLACEHOLDER
+from pptx.enum.shapes import MSO_SHAPE, PP_PLACEHOLDER
 from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
 from pptx.util import Inches, Pt
 
@@ -203,8 +203,42 @@ def remove_all_slides(prs: Presentation) -> None:
         sld_id_lst.remove(sld_id)
 
 
+def _classify_layout(layout: Any, slide_h: int) -> Dict[str, Any]:
+    """Count real placeholder roles and verify top-title geometry so weird caption/section layouts are excluded."""
+    counts: Dict[str, Any] = {"title": 0, "subtitle": 0, "body": 0, "picture": 0, "top_title_ok": False}
+    body_types = {PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT}
+    title_types = {PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE}
+    title_bottom = 0
+    for ph in layout.placeholders:
+        try:
+            pt = ph.placeholder_format.type
+        except Exception:
+            continue
+        if pt in title_types:
+            counts["title"] += 1
+            if ph.top < slide_h * 0.30:
+                counts["top_title_ok"] = True
+                title_bottom = max(title_bottom, ph.top + ph.height)
+        elif pt == PP_PLACEHOLDER.SUBTITLE:
+            counts["subtitle"] += 1
+
+    for ph in layout.placeholders:
+        try:
+            pt = ph.placeholder_format.type
+        except Exception:
+            continue
+        # Only count usable content placeholders below the header band with reasonable height
+        if counts["top_title_ok"] and (ph.top < title_bottom - Inches(0.15) or ph.height < slide_h * 0.28):
+            continue
+        if pt == PP_PLACEHOLDER.PICTURE:
+            counts["picture"] += 1
+        elif pt in body_types:
+            counts["body"] += 1
+    return counts
+
+
 def find_layout(prs: Presentation, slide_cfg: Dict[str, Any]) -> Any:
-    layouts = prs.slide_layouts
+    layouts = list(prs.slide_layouts)
     role = slide_cfg.get("role", "")
     layout_idx = slide_cfg.get("layout_idx")
     if isinstance(layout_idx, int) and 0 <= layout_idx < len(layouts):
@@ -216,25 +250,40 @@ def find_layout(prs: Presentation, slide_cfg: Dict[str, Any]) -> Any:
             if layout_name in lay.name.lower():
                 return lay
 
-    # Heuristic fallback by role
+    # Structural placeholder-based matching (robust across arbitrary EN/ZH/custom templates)
+    classified = [(lay, _classify_layout(lay, prs.slide_height)) for lay in layouts]
+
     if role == "title":
+        for lay, c in classified:
+            if c["title"] >= 1 and c["subtitle"] >= 1 and c["body"] == 0:
+                return lay
         for lay in layouts:
             if "title" in lay.name.lower() and "content" not in lay.name.lower():
                 return lay
         return layouts[0]
 
-    has_two_col = bool(slide_cfg.get("columns")) or (
-        bool(slide_cfg.get("visual")) and bool(slide_cfg.get("bullets"))
-    )
+    has_visual = bool(slide_cfg.get("visual"))
+    has_bullets = bool(slide_cfg.get("bullets"))
+    has_two_col = bool(slide_cfg.get("columns")) or (has_visual and has_bullets)
+
+    if has_visual and has_bullets:
+        for lay, c in classified:
+            if c["top_title_ok"] and c["body"] >= 1 and c["picture"] >= 1:
+                return lay
     if has_two_col:
+        for lay, c in classified:
+            if c["top_title_ok"] and (c["body"] + c["picture"]) >= 2:
+                return lay
         for lay in layouts:
             lname = lay.name.lower()
             if "two" in lname or "comparison" in lname or "双" in lname or "两" in lname:
                 return lay
 
-    for lay in layouts:
-        lname = lay.name.lower()
-        if "title and content" in lname or "content" in lname or "标题和内容" in lname:
+    for lay, c in classified:
+        if c["top_title_ok"] and (c["body"] + c["picture"]) == 1:
+            return lay
+    for lay, c in classified:
+        if c["top_title_ok"] and (c["body"] + c["picture"]) >= 1:
             return lay
 
     return layouts[1] if len(layouts) > 1 else layouts[0]
@@ -519,6 +568,108 @@ def add_visual_into_box(
     return result_meta
 
 
+def render_kpi_cards(
+    slide: Any,
+    kpi_cards: List[Dict[str, Any]],
+    left: int,
+    top: int,
+    width: int,
+    height: int,
+    palette: Dict[str, Any],
+) -> None:
+    """Render 2-4 crisp academic metric KPI cards styled with template theme colors."""
+    cards = kpi_cards[:4]
+    if not cards:
+        return
+    gap = Inches(0.18)
+    card_w = (width - gap * (len(cards) - 1)) // len(cards)
+    for idx, card in enumerate(cards):
+        x = left + idx * (card_w + gap)
+        rect = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, top, card_w, height)
+        rect.fill.solid()
+        rect.fill.fore_color.rgb = palette["lt2"]
+        rect.line.color.rgb = palette["accent1"]
+        rect.line.width = Pt(1.25)
+        tf = rect.text_frame
+        tf.word_wrap = True
+        tf.margin_left = Inches(0.12)
+        tf.margin_right = Inches(0.12)
+        tf.margin_top = Inches(0.06)
+        tf.margin_bottom = Inches(0.06)
+
+        p0 = tf.paragraphs[0]
+        p0.alignment = PP_ALIGN.CENTER
+        r0 = p0.add_run()
+        r0.text = str(card.get("value", "")).strip()
+        r0.font.bold = True
+        r0.font.size = Pt(20)
+        r0.font.color.rgb = palette["accent1"]
+
+        p1 = tf.add_paragraph()
+        p1.alignment = PP_ALIGN.CENTER
+        r1 = p1.add_run()
+        r1.text = str(card.get("label", "")).strip()
+        r1.font.bold = True
+        r1.font.size = Pt(11)
+        r1.font.color.rgb = palette["dk1"]
+
+        detail = str(card.get("detail", "")).strip()
+        if detail:
+            p2 = tf.add_paragraph()
+            p2.alignment = PP_ALIGN.CENTER
+            r2 = p2.add_run()
+            r2.text = detail
+            r2.font.size = Pt(9.5)
+            r2.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
+
+
+def render_process_steps(
+    slide: Any,
+    steps: List[Dict[str, Any]],
+    left: int,
+    top: int,
+    width: int,
+    height: int,
+    palette: Dict[str, Any],
+) -> None:
+    """Render 3-5 horizontal academic pipeline step cards with theme-accent badges."""
+    items = steps[:5]
+    if not items:
+        return
+    gap = Inches(0.16)
+    step_w = (width - gap * (len(items) - 1)) // len(items)
+    for idx, st in enumerate(items):
+        x = left + idx * (step_w + gap)
+        box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, top, step_w, height)
+        box.fill.solid()
+        box.fill.fore_color.rgb = palette["lt2"]
+        box.line.color.rgb = palette["accent2"] if idx % 2 else palette["accent1"]
+        box.line.width = Pt(1.25)
+        tf = box.text_frame
+        tf.word_wrap = True
+        tf.margin_left = Inches(0.10)
+        tf.margin_right = Inches(0.10)
+        tf.margin_top = Inches(0.08)
+        tf.margin_bottom = Inches(0.06)
+
+        badge = str(st.get("step", idx + 1)).strip()
+        p0 = tf.paragraphs[0]
+        r0 = p0.add_run()
+        r0.text = f"Step {badge}: {str(st.get('title', '')).strip()}"
+        r0.font.bold = True
+        r0.font.size = Pt(11.5)
+        r0.font.color.rgb = palette["accent1"]
+
+        detail = str(st.get("detail", "")).strip()
+        if detail:
+            p1 = tf.add_paragraph()
+            p1.space_before = Pt(3)
+            r1 = p1.add_run()
+            r1.text = detail
+            r1.font.size = Pt(10)
+            r1.font.color.rgb = palette["dk1"]
+
+
 def add_slide_from_spec(
     prs: Presentation,
     slide_cfg: Dict[str, Any],
@@ -569,6 +720,9 @@ def add_slide_from_spec(
         bullets = slide_cfg.get("bullets") or []
         columns = slide_cfg.get("columns") or []
         visual = slide_cfg.get("visual")
+        kpi_cards = slide_cfg.get("kpi_cards") or []
+        process_steps = slide_cfg.get("process_steps") or []
+        takeaway = str(slide_cfg.get("key_takeaway") or "").strip()
 
         # Determine safe content bounding box from template placeholder or slide geometry
         if bodies:
@@ -586,6 +740,44 @@ def add_slide_from_spec(
             content_top = Inches(1.35)
             content_w = prs.slide_width - Inches(1.2)
             content_h = prs.slide_height - Inches(2.15)
+
+        # Reserve bottom band for key_takeaway so content NEVER overlaps it!
+        tk_h = Inches(0.42)
+        tk_top = prs.slide_height - Inches(0.92)
+        if takeaway:
+            max_bottom = tk_top - Inches(0.10)
+            if content_top + content_h > max_bottom:
+                content_h = max(Inches(1.5), max_bottom - content_top)
+                for b in bodies:
+                    bl, bt, bw, bh = b.left, b.top, b.width, b.height
+                    if bt + bh > max_bottom:
+                        b.left, b.top, b.width, b.height = bl, bt, bw, max(Inches(1.2), max_bottom - bt)
+
+        # Render optional KPI cards strip at top of content area and shift remaining content downward
+        if kpi_cards:
+            kpi_h = Inches(1.05)
+            render_kpi_cards(slide, kpi_cards, content_left, content_top, content_w, kpi_h, palette)
+            shift = kpi_h + Inches(0.16)
+            content_top = content_top + shift
+            content_h = max(Inches(1.2), content_h - shift)
+            for b in bodies:
+                bl, _, bw, _ = b.left, b.top, b.width, b.height
+                b.left, b.top, b.width, b.height = bl, content_top, bw, content_h
+
+        # Render optional horizontal process_steps pipeline strip
+        if process_steps:
+            step_h = Inches(1.35) if (bullets or visual) else min(Inches(2.4), content_h)
+            render_process_steps(slide, process_steps, content_left, content_top, content_w, step_h, palette)
+            if bullets or visual:
+                shift = step_h + Inches(0.18)
+                content_top = content_top + shift
+                content_h = max(Inches(1.0), content_h - shift)
+                for b in bodies:
+                    bl, _, bw, _ = b.left, b.top, b.width, b.height
+                    b.left, b.top, b.width, b.height = bl, content_top, bw, content_h
+            else:
+                for b in bodies:
+                    b.text_frame.clear()
 
         if columns:
             if len(bodies) >= 2:
@@ -640,12 +832,13 @@ def add_slide_from_spec(
                 tb = slide.shapes.add_textbox(content_left, content_top, content_w, content_h)
                 write_bullets(tb.text_frame, bullets, preserve_template_fonts=preserve_fonts)
 
-        # Optional key takeaway banner at bottom of content area if space allows
-        takeaway = str(slide_cfg.get("key_takeaway") or "").strip()
+        # Optional key takeaway banner at bottom of content area (guaranteed non-overlapping)
         if takeaway:
-            tk_h = Inches(0.38)
-            tk_top = prs.slide_height - Inches(0.88)
-            tk_tb = slide.shapes.add_textbox(Inches(0.6), tk_top, prs.slide_width - Inches(1.2), tk_h)
+            bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.6), tk_top, Inches(0.07), tk_h)
+            bar.fill.solid()
+            bar.fill.fore_color.rgb = palette["accent1"]
+            bar.line.fill.background()
+            tk_tb = slide.shapes.add_textbox(Inches(0.74), tk_top, prs.slide_width - Inches(1.34), tk_h)
             tk_tf = tk_tb.text_frame
             tk_tf.word_wrap = True
             p = tk_tf.paragraphs[0]

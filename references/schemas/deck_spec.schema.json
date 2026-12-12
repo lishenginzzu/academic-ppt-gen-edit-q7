@@ -71,7 +71,35 @@
           "layout_name": { "type": ["string", "null"], "description": "Optional fallback match by layout name" },
           "title": { "type": "string", "description": "Claim-driven academic title (not generic label)" },
           "subtitle": { "type": ["string", "null"] },
-          "key_takeaway": { "type": ["string", "null"], "description": "Optional 1-line synthesis callout" },
+          "key_takeaway": { "type": ["string", "null"], "description": "Optional 1-line synthesis callout (auto-reserves bottom band to prevent overlap)" },
+          "kpi_cards": {
+            "type": "array",
+            "maxItems": 4,
+            "description": "Optional 2-4 compact metric KPI cards rendered at top of content area",
+            "items": {
+              "type": "object",
+              "required": ["value", "label"],
+              "properties": {
+                "value": { "type": "string" },
+                "label": { "type": "string" },
+                "detail": { "type": "string" }
+              }
+            }
+          },
+          "process_steps": {
+            "type": "array",
+            "maxItems": 5,
+            "description": "Optional 3-5 horizontal methodology pipeline steps",
+            "items": {
+              "type": "object",
+              "required": ["title"],
+              "properties": {
+                "step": { "type": "string" },
+                "title": { "type": "string" },
+                "detail": { "type": "string" }
+              }
+            }
+          },
           "bullets": {
             "type": "array",
             "items": {

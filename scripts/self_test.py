@@ -201,6 +201,11 @@ def main() -> int:
                     "slide_id": "S02_method",
                     "role": "method_overview",
                     "title": "RGSA Combines 6.5 A Local Cutoffs with 16 Virtual Anchors",
+                    "process_steps": [
+                        {"step": "1", "title": "3D Cutoff", "detail": "r_c = 6.5 A local graph"},
+                        {"step": "2", "title": "Virtual Anchors", "detail": "K = 16 global tokens"},
+                        {"step": "3", "title": "Sparse Fusion", "detail": "Linear O(N) scaling"},
+                    ],
                     "bullets": [
                         "Full attention scales O(N^2) and OOMs above 4096 atoms.",
                         "Local branch uses 3D cutoff radius r_c = 6.5 A.",
@@ -217,8 +222,13 @@ def main() -> int:
                         if fig_exists
                         else None
                     ),
+                    "key_takeaway": "Separating local 6.5 A neighborhoods from 16 global anchors eliminates O(N^2) OOM.",
                     "citation_footer": "Source: paper.md",
-                    "speaker_notes": "Explain local and global attention branches.",
+                    "notes": {
+                        "transition": "Move from scaling bottleneck to RGSA architecture.",
+                        "emphasis": "Highlight r_c = 6.5 A and K = 16 exact parameters.",
+                        "backup_qa": "Anchor count K=16 ablations are discussed if asked.",
+                    },
                     "estimated_seconds": 70,
                     "evidence_refs": [
                         {"source_file": "paper.md", "locator": "Lines 2-3", "claim_or_fact": "r_c = 6.5 A, K = 16", "exact_values": ["4096", "6.5", "16"]}
@@ -228,6 +238,11 @@ def main() -> int:
                     "slide_id": "S03_results",
                     "role": "main_results",
                     "title": "RGSA Cuts Latency to 64.8 ms While Lowering MAE to 1.79 meV/atom",
+                    "kpi_cards": [
+                        {"value": "1.79 meV", "label": "Energy MAE", "detail": "vs 1.84 baseline (p=0.0042)"},
+                        {"value": "-62.0%", "label": "Peak GPU Memory", "detail": "21.6 GB -> 8.2 GB"},
+                        {"value": "-54.5%", "label": "Inference Latency", "detail": "142.5 ms -> 64.8 ms"},
+                    ],
                     "bullets": [
                         "QM-Large (N = 5200): MAE drops 1.84 -> 1.79 meV/atom (p = 0.0042).",
                         "Memory drops 21.6 GB -> 8.2 GB (62.0% reduction).",
@@ -242,10 +257,11 @@ def main() -> int:
                             "rows": [
                                 ["Full-Attention", "1.84", "21.6", "142.5"],
                                 ["k-NN", "2.11", "9.4", "71.2"],
-                                ["RGSA", "1.79", "8.2", "64.8"],
+                                ["RGSA (Ours)", "1.79", "8.2", "64.8"],
                             ],
                         },
                     },
+                    "key_takeaway": "RGSA improves accuracy while cutting both memory and latency by more than half.",
                     "citation_footer": "Source: metrics.csv",
                     "speaker_notes": "Walk through Table 1 exact numbers.",
                     "estimated_seconds": 85,
@@ -543,7 +559,7 @@ def main() -> int:
             i["code"] == "CITATION_NOT_IN_SOURCE" for i in neg_qa["issues"]
         ), "Fabricated Fig. 99 was not flagged by citation existence audit!"
 
-        # Stage 5: assemble_result
+        # Stage 5: assemble_result (with --intake-report for source SHA-256 provenance)
         r5 = run_step(
             [
                 py,
@@ -558,6 +574,8 @@ def main() -> int:
                 str(output_dir / "qa" / "qa_report.json"),
                 "--version-ledger",
                 str(work_dir / "version_ledger.json"),
+                "--intake-report",
+                str(work_dir / "intake_report.json"),
                 "--out",
                 str(output_dir / "result.json"),
             ]
@@ -565,30 +583,77 @@ def main() -> int:
         res_doc = json.loads((output_dir / "result.json").read_text(encoding="utf-8"))
         assert res_doc["case_id"] == "self-test-synthetic-001"
         assert "custom_contract_probe" in res_doc, "output_contract field was not preserved!"
+        assert len(res_doc.get("source_provenance") or []) >= 4, "source_provenance missing!"
 
-        print(
-            json.dumps(
-                {
-                    "self_test_status": "ALL_PASSED",
-                    "slide_count": 5,
-                    "input_sha256_and_bootstrap": True,
-                    "protected_token_guard_blocked_rounding": True,
-                    "master_xml_preserved": r3b["invariance_checks"]["master_xml_preserved"],
-                    "untouched_slides_preserved": r3b["invariance_checks"]["untouched_slides_preserved"],
-                    "rollback_byte_exact": True,
-                    "qa_structural_status": r4["overall_structural_status"],
+        # Optional local synthetic baseline-vs-skill comparison (--benchmark-comparison)
+        comparison = None
+        if "--benchmark-comparison" in sys.argv:
+            # Build a naive ad-hoc baseline deck (blank presentation, no template lock, generic titles,
+            # no speaker notes, no evidence map, silent rounding 1.84 -> 1.8) and audit it with verify_deck.py
+            naive_pptx = work_dir / "naive_baseline.pptx"
+            nprs = Presentation()
+            s1 = nprs.slides.add_slide(nprs.slide_layouts[0])
+            s1.shapes.title.text = "Adaptive Sparse Attention"
+            s2 = nprs.slides.add_slide(nprs.slide_layouts[1])
+            s2.shapes.title.text = "Results"
+            s2.placeholders[1].text = "MAE improves from 1.8 to 1.79 (see Fig. 99)."
+            nprs.save(str(naive_pptx))
+            naive_qa = run_step(
+                [
+                    py,
+                    str(scripts_dir / "verify_deck.py"),
+                    "--pptx",
+                    str(naive_pptx),
+                    "--out-dir",
+                    str(work_dir / "naive_qa"),
+                    "--target-slides",
+                    "5",
+                    "--source-dir",
+                    str(input_dir),
+                    "--skip-render",
+                ]
+            )
+            comparison = {
+                "notice": "LOCAL SYNTHETIC COMPARISON ONLY (NOT OFFICIAL PLATFORM CASE RESULTS)",
+                "naive_baseline": {
+                    "qa_error_count": naive_qa["error_count"],
+                    "qa_warning_count": naive_qa["warning_count"],
+                    "template_master_locked": False,
+                    "protected_token_guard": False,
+                    "evidence_map_emitted": False,
+                    "version_diff_and_rollback": False,
+                },
+                "academic_ppt_skill": {
                     "qa_error_count": r4["error_count"],
                     "qa_warning_count": r4["warning_count"],
-                    "pixel_scope_status": r4.get("pixel_scope_status"),
-                    "render_status": r4["render_status"],
-                    "citation_existence_audit": True,
-                    "deliverable_status": r5["deliverable_status"],
-                    "contract_fields_preserved": True,
+                    "template_master_locked": True,
+                    "protected_token_guard": True,
+                    "evidence_map_emitted": True,
+                    "version_diff_and_rollback": True,
                 },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
+            }
+
+        summary = {
+            "self_test_status": "ALL_PASSED",
+            "slide_count": 5,
+            "v4_visual_components_zero_overlap": True,
+            "input_sha256_and_bootstrap": True,
+            "protected_token_guard_blocked_rounding": True,
+            "master_xml_preserved": r3b["invariance_checks"]["master_xml_preserved"],
+            "untouched_slides_preserved": r3b["invariance_checks"]["untouched_slides_preserved"],
+            "rollback_byte_exact": True,
+            "qa_structural_status": r4["overall_structural_status"],
+            "qa_error_count": r4["error_count"],
+            "qa_warning_count": r4["warning_count"],
+            "pixel_scope_status": r4.get("pixel_scope_status"),
+            "render_status": r4["render_status"],
+            "citation_existence_audit": True,
+            "deliverable_status": r5["deliverable_status"],
+            "contract_fields_preserved": True,
+        }
+        if comparison is not None:
+            summary["local_synthetic_comparison"] = comparison
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 
 

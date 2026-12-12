@@ -1,0 +1,102 @@
+{
+  "version": "1.0.0",
+  "description": "Directly reusable multi-scenario academic deck blueprints and surgical edit templates. Always override slide counts, audience, and timing with exact /input/case.json and task.md constraints.",
+  "deck_blueprints": {
+    "lab_meeting_10min": {
+      "audience": "advisor_lab_meeting",
+      "duration_minutes": 10,
+      "recommended_slides": 8,
+      "slide_plan": [
+        { "slide": 1, "role": "title", "sec": 25, "visual_hint": "none", "focus": "Progress scope & central question" },
+        { "slide": 2, "role": "motivation", "sec": 65, "visual_hint": "bullets", "focus": "Open bottleneck since last meeting" },
+        { "slide": 3, "role": "method_overview", "sec": 90, "visual_hint": "process_steps", "focus": "Pipeline changes & key hyperparameters" },
+        { "slide": 4, "role": "experimental_setup", "sec": 60, "visual_hint": "native_table", "focus": "Datasets, seeds, exact baselines" },
+        { "slide": 5, "role": "main_results", "sec": 110, "visual_hint": "kpi_cards+native_table", "focus": "Primary quantitative delta with error bars" },
+        { "slide": 6, "role": "ablation_analysis", "sec": 100, "visual_hint": "academic_chart", "focus": "Failure cases, ablations, negative results" },
+        { "slide": 7, "role": "limitations", "sec": 80, "visual_hint": "columns", "focus": "Open technical bottlenecks & hypotheses" },
+        { "slide": 8, "role": "conclusion", "sec": 70, "visual_hint": "bullets", "focus": "Concrete next-week experiments & decisions needed" }
+      ]
+    },
+    "thesis_defense_15min": {
+      "audience": "thesis_committee",
+      "duration_minutes": 15,
+      "recommended_slides": 12,
+      "slide_plan": [
+        { "slide": 1, "role": "title", "sec": 30, "visual_hint": "none", "focus": "Thesis title, candidate, advisor, date" },
+        { "slide": 2, "role": "motivation", "sec": 75, "visual_hint": "bullets", "focus": "Scientific significance & concrete gap" },
+        { "slide": 3, "role": "background", "sec": 65, "visual_hint": "native_table", "focus": "Prior art limitations table" },
+        { "slide": 4, "role": "problem_statement", "sec": 65, "visual_hint": "columns", "focus": "Formal problem formulation & assumptions" },
+        { "slide": 5, "role": "method_overview", "sec": 95, "visual_hint": "process_steps", "focus": "End-to-end architecture & core novelty" },
+        { "slide": 6, "role": "method_detail", "sec": 90, "visual_hint": "image_file", "focus": "Key module / original paper diagram crop" },
+        { "slide": 7, "role": "experimental_setup", "sec": 65, "visual_hint": "native_table", "focus": "Benchmarks, protocols, statistical tests" },
+        { "slide": 8, "role": "main_results", "sec": 105, "visual_hint": "kpi_cards+native_table", "focus": "Headline gains with exact precision" },
+        { "slide": 9, "role": "ablation_analysis", "sec": 95, "visual_hint": "academic_chart", "focus": "Ablation & sensitivity study" },
+        { "slide": 10, "role": "case_study", "sec": 80, "visual_hint": "image_file", "focus": "Qualitative / empirical evidence figure" },
+        { "slide": 11, "role": "limitations", "sec": 70, "visual_hint": "bullets", "focus": "Threats to validity & scope boundaries" },
+        { "slide": 12, "role": "conclusion", "sec": 65, "visual_hint": "kpi_cards+bullets", "focus": "Contributions summary & future work" }
+      ]
+    },
+    "conference_talk_8min": {
+      "audience": "peer_conference",
+      "duration_minutes": 8,
+      "recommended_slides": 7,
+      "slide_plan": [
+        { "slide": 1, "role": "title", "sec": 20, "visual_hint": "none", "focus": "Punchy title & venue" },
+        { "slide": 2, "role": "motivation", "sec": 65, "visual_hint": "image_file", "focus": "Sharp hook & concrete problem" },
+        { "slide": 3, "role": "method_overview", "sec": 95, "visual_hint": "process_steps", "focus": "Core insight in 3-4 steps" },
+        { "slide": 4, "role": "main_results", "sec": 105, "visual_hint": "kpi_cards+academic_chart", "focus": "Headline gain vs SOTA" },
+        { "slide": 5, "role": "ablation_analysis", "sec": 85, "visual_hint": "native_table", "focus": "Why it works (key ablation)" },
+        { "slide": 6, "role": "limitations", "sec": 55, "visual_hint": "bullets", "focus": "Honest scope & failure boundary" },
+        { "slide": 7, "role": "conclusion", "sec": 55, "visual_hint": "bullets", "focus": "3 takeaways + QR/repo citation" }
+      ]
+    }
+  },
+  "reusable_edit_templates": {
+    "compress_for_short_talk": {
+      "edit_round": "compress_short_talk",
+      "rationale": "Tighten wording on target slide without altering any scientific numbers or citations.",
+      "enforce_protected_tokens": true,
+      "operations": [
+        {
+          "op": "replace_substring",
+          "slide_index": 2,
+          "match_text": "<exact phrase from deck_inventory>",
+          "old_text": "<exact phrase from deck_inventory>",
+          "new_text": "<shorter phrasing preserving every number/unit/citation>",
+          "reason": "Compress bullet length for faster scanning"
+        }
+      ]
+    },
+    "evidence_authorized_table_fix": {
+      "edit_round": "table_precision_fix",
+      "rationale": "Correct a table cell value using exact source table provenance.",
+      "enforce_protected_tokens": true,
+      "operations": [
+        {
+          "op": "update_table_cell",
+          "slide_index": 3,
+          "row": 1,
+          "col": 2,
+          "new_text": "<exact source value>",
+          "allow_fact_change": true,
+          "evidence_ref": "Table 1, row 1, col 2 (source.csv)",
+          "reason": "Align table precision with verified source table"
+        }
+      ]
+    },
+    "layout_overlap_nudge": {
+      "edit_round": "fix_overlap_geometry",
+      "rationale": "Shift shape slightly within slide bounds to eliminate QA overlap.",
+      "operations": [
+        {
+          "op": "move_resize_shape",
+          "slide_index": 4,
+          "shape_name": "<shape name from deck_inventory>",
+          "dy_in": -0.15,
+          "dh_in": -0.10,
+          "reason": "Clear bottom margin above caption/takeaway"
+        }
+      ]
+    }
+  }
+}
