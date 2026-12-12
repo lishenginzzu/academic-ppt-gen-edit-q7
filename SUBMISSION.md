@@ -1,72 +1,119 @@
-# 参赛作品说明：学术 PPT 生成与编辑 Skill (`academic-ppt-gen-edit`)
+# 参赛作品说明：学术 PPT 生成与编辑 Skill（V5）
 
-> 对应赛题：郑州大学分站赛第二期 · 题 07《学术 PPT 生成与编辑》（`ppt-6ad93034`）
-> 提交形式：纯 UTF-8 文本 Skill 包（不含二进制成品、不含预制正式答案、不含凭证或 API Key）
+> 赛题：郑州大学分站赛第二期 · 题 07《学术 PPT 生成与编辑》（`ppt-6ad93034`）  
+> Skill：`academic-ppt-gen-edit`  
+> 提交形式：纯 UTF-8 文本资源；不含预制正式案例答案、PDF/DOCX/PPTX 等二进制成品或凭证。
 
----
+## 一、好任务：科研问题与实际价值
 
-## 一、好任务：解决什么真实科研问题，为什么值得做
+科研汇报制作同时受到科学事实、机构模板和多轮修改约束。论文中的数值、图号、单位和证据定位需要在页面规划、内容压缩、图表插入和受众/语言调整后保持一致；真实起始稿的局部修改还不能破坏母版、页脚和未指定页面。最终交付若只有 PPTX 截图或一份缺少来源的演示稿，无法独立复核其科学内容和修改过程。
 
-科研人员在组会、开题、中期检查、学位答辩、学术会议和项目评审中，需要反复将同一份论文、实验数据表或已有汇报草稿组织成结构清晰、事实准确、符合既定母版规范的学术幻灯片，并在导师或合作者提出修改意见后进行多轮局部迭代。
+本作品处理三类具体问题：
 
-现有基础 Agent 或通用演示工具在这一高频科研场景中存在六类顽固痛点：
-1. **整段搬运与版式崩塌**：把论文摘要或段落直接塞进文本框，脱离模板母版硬编码坐标，导致文字溢出、元素重叠、导出 PDF/PNG 后裁切错位。
-2. **科学事实漂移与虚假图表**：凭印象对小数取整（如将 `94.37%` 改为 `94%`）、图注与图表编号/单位不一致，或在缺少原始数值表时凭空生成占位曲线。
-3. **局部编辑引发连带破坏**：修改某一页内容或更换受众/语言时，顺手改坏 Slide Master 字体配色、页脚，甚至误伤未修改页面。
-4. **图表来源边界不清**：未区分“只能裁切引用原图”的位图/显微图与“可基于精确数据表重绘”的原生图表。
-5. **版本不可追踪、无法回退**：多轮修改后说不清哪一版是交付版、每轮改了什么及理由，改坏后无法回退到上一版。
-6. **输出契约与渲染核验缺失**：声称完成导出却未真实渲染 PDF/PNG 检查，或丢失 `result.json` 的原始 `output_contract` 字段。
+1. **从材料到页面**：将论文、数据表和真实模板组织为具有页序、页面角色、主张、图表、备注和页级来源的可编辑演示稿。
+2. **从反馈到局部修改**：把压缩、改写、几何微调、表格更新、插图和页面结构修改表示为可审查操作，防止科学数字被无意改写以及非目标页面被连带破坏。
+3. **从最终文件到可复核交付**：将 PPTX、证据图、QA、PDF/PNG 和版本台账绑定到同一文件哈希，保存逐页差异、可编辑快照和实际可执行的回退路径。
 
-本任务值得做成标准化、可复跑的 Agent Skill，因为将“模板锁定、证据映射、手术刀式局部编辑、XML 不变量校验、真实渲染 QA 与版本回退”封装为确定性工具链后，既能显著提升单次成稿的科学严谨性与版面稳定性，也能大幅减少多轮迭代中的返工和人工修图成本。
+任务的科研价值在于减少汇报迭代中的事实漂移和返工，同时让导师、合作者或评审能够沿着“页面主张—原始来源—修改记录—导出版本”复核结果。
 
----
+## 二、好作品：使用方法、关键流程与适用条件
 
-## 二、好作品：Skill 怎么用，关键流程、输入输出与适用条件
+### 1. 调用入口
 
-### 1. 核心架构与六阶段工作流
+评测容器入口为 `/skills/weekly-skill/SKILL.md`。Skill 首先读取 `/input/case.json`、实际 `task.md`、`environment/resources.yaml` 和输入文件清单，锁定原始 `output_contract`、页数、时长、受众、语言、模板与起始稿。文档不假定输入文件一定叫 `template.pptx` 或 `paper.pdf`。
 
-本 Skill（入口 `SKILL.md`）提供 7 个轻量、模块化的纯 Python CLI 工具（位于 `scripts/`）及配套规范、JSON Schema 与异常处理手册（位于 `references/` 与 `docs/`），完整覆盖“从零生成”与“基于起始稿局部编辑/多轮迭代”两类核心场景：
+工作流分为：
 
-| 阶段 | 工具脚本 | 核心能力与新增价值 |
-|---|---|---|
-| Stage 1 盘点与早落盘 | `scripts/inspect_workspace.py` | 一键读取 `/input/case.json`、`task.md`、`environment/resources.yaml`，对所有原始输入文件计算 SHA-256 哈希，识别依赖与系统字体（`fc-list`），并立即初始化保留 `case_id` 与全部 `output_contract` 字段的 `/app/output/result.json` 断点。 |
-| Stage 2 解析 | `scripts/extract_sources.py` & `scripts/inspect_pptx.py` | 真实解析 PDF 文本（带页码锚点）、CSV/XLSX 数据表与嵌入图像，并支持高 DPI 区域裁切；深度剖析 `.pptx` 模板母版、全部 `slide_layout` 占位符几何、主题色/字体与既有页面形状树及规范化 XML 哈希。 |
-| Stage 3A 生成 | `scripts/build_deck.py` | 依据声明式 `deck_spec.json` 与真实 `.pptx` 模板生成可编辑演示稿：**按占位符真实结构智能匹配母版版式、自动提取模板主题色（`accent1/accent2/dk1/lt2`），支持 `kpi_cards` 核心指标卡、`process_steps` 方法步骤条、非重叠 `key_takeaway` 强调栏、数值右对齐原生表格与 300 DPI 出版级 `academic_chart`**，以及结构化演讲备注（`transition/emphasis/backup_qa`）；自动保存 `versions/v1.pptx`、`evidence_map.json/.md` 与 `version_ledger.json`。 |
-| Stage 3B 手术刀编辑 | `scripts/edit_deck.py` | 依据 `edit_ops.json` 对指定页面/形状（**递归支持组合形状 GroupShape 及 `match_text` 精准定位**）执行局部编辑；`replace_substring` 优先在原 Run/段落内原地替换以完整保留多段与粗体/颜色样式；**内置 Protected-Token Guard（阻止非证据授权的文字润色静默改动数字/百分比/图表编号）**；编辑前后通过规范化 OpenXML SHA-256 哈希校验 Slide Master 与所有未修改页面零连带破坏，生成 `diff_*.json/.md`、版本快照与一键回退清单。 |
-| Stage 4 渲染与双重 QA | `scripts/verify_deck.py` | 使用隔离配置文件调用 LibreOffice 真实导出 PDF 并栅格化逐页 PNG 与 `contact_sheet.png`；自动检查页数、时长总和偏差、越界、重叠、文本溢出、图片纵横比、容器缺失字体、**空泛标题拦截（`GENERIC_TITLE_WARNING`）**、演讲备注充实度、小数证据锚定及引用的图/表/式编号存在性（`CITATION_NOT_IN_SOURCE`）；支持修改前后 PDF 像素级作用域比对（双后端 + 抗锯齿容差），双重证明未修改页面零视觉变化且局部改动未撑爆边界。 |
-| Stage 5 契约组装 | `scripts/assemble_result.py` | 读取原始 `/input/case.json` 的 `output_contract` 与 `case_id`，校验所有实际产物文件存在且非空，如实汇总 `status`、`sources`、`evidence_mapping`、`changes` 与 `uncertainties`，输出合法的 `/app/output/result.json`。 |
+- **生成模式**：科研材料与模板 → `deck_spec.json` → 可编辑 PPTX。
+- **局部编辑模式**：复制实际起始稿为交付基线 → 基线渲染 → 事务式编辑 → 当前版本渲染。
+- **模板适配任务**：若同时提供独立模板和起始稿且任务要求换用模板，则依据起始稿与原始材料编写来源可追溯的 `deck_spec.json`，在指定模板上重建，再进入局部编辑流程。
 
-### 2. 输入、输出与适用条件
-- **输入**：`/input/case.json`、`task.md` 及实际科研材料（PDF 论文、CSV/XLSX 数据表、图像、真实 `.pptx` 模板，及编辑任务所需的起始 `.pptx`）。
-- **运行时输出**（位于 `/app/output`，允许包含二进制成果）：可编辑 `.pptx`、真实渲染的 `.pdf` 与逐页 `.png`/`contact_sheet.png`、逐页证据映射 `evidence_map.json/.md`、版本台账 `version_ledger.json`、逐页差异 `diff_*.md`、回退清单 `rollback_manifest.json`、质量审计 `qa_report.json/.md` 以及严格保留原始契约字段的 `result.json`。
-- **适用条件**：适用于实验型、综述型、理论型科研论文的学术演示生成、局部编辑与多轮迭代；依赖 Python 3.8+、`python-pptx`、`lxml`（及可选 `PyMuPDF`/`pdfplumber`/`pypdf`、`Pillow`、`openpyxl`、`LibreOffice`、`pdftoppm`）。当某项可选依赖缺失时，工具链自动降级并在 `qa_report.json` 与 `result.json` 中如实报告边界，不伪造运行状态。
+### 2. 确定性工具链
 
----
+| 工具 | 实际功能 |
+|---|---|
+| `inspect_workspace.py` | 盘点输入、计算 SHA-256、读取案例契约与工具/字体环境，写入早期 `in_progress` 结果。 |
+| `extract_sources.py` | 提取 PDF 文本与资产，完整导出 CSV/TSV/XLSX，标准化 Markdown/TXT；用哈希派生命名避免中文同名碰撞，并记录失败、公式缺缓存和渲染截断。 |
+| `inspect_pptx.py` | 分析真实母版、版式、占位符、主题、起始稿形状和精确编辑目标。 |
+| `build_deck.py` | 校验声明式规格、页数和图表数据；使用真实模板生成可编辑表格/图表、备注和页级证据；显式模板缺失或损坏时拒绝退回空白母版。 |
+| `edit_deck.py` | 精确定位形状，执行文本、表格、图片、几何和页面结构操作；科学 Token 防误改；候选文件通过母版/版式/主题/备注母版/未修改页面不变量检查后才提交。 |
+| `verify_deck.py` | 真实导出 PDF 和逐页 PNG，检查页数一致、边界、重叠、文本溢出估计、图片比例、备注、字体、证据与数字词法依据；支持实际前后 PDF 的局部像素审查。 |
+| `archive_audit.py` | 将规格、操作、证据、提取产物、差异、台账和可编辑版本快照归档到 `/app/output/audit`，重写回退路径并生成文件哈希清单。 |
+| `assemble_result.py` | 独立核验当前 PPTX/QA/证据/PDF/PNG 身份和页数，保留原始契约，支持严格 JSON Schema，并生成诚实的状态、不确定性、来源和改动记录。 |
 
-## 三、好效果：验证方式、与基础方案对比及诚实边界
+### 3. 科学内容与模板约束
 
-### 1. 本地端到端自测验证（非平台正式案例成绩）
-> **诚实声明**：本提交包尚未获得平台 3 个隐藏正式案例的 Harbor 评测成绩，以下仅报告提交前在本机使用合成科研材料运行 `scripts/self_test.py` 得到的**真实、可复现的本地集成验证结果**，绝不冒充平台正式评测分数或白板对照结果。
+- 数字、单位、符号和图表编号按来源保留。局部编辑保护整数、小数、千分位、百分比、科学计数法和 `Fig./Table/Eq.` 引用，覆盖正文、表格、备注、新页和图片说明。
+- 有精确数据表时才允许重绘；无原始数据的位图只能引用或裁切。缺图以 `missing_source_flagged` 明示，不生成虚假替代曲线。
+- 每页证据记录 `source_file`、`locator`、`claim_or_fact` 和 `exact_values`。Mode B 缺少初始证据图时生成的起始 PPTX 自引用清单明确标为 `uncertain_source_gap`，不能冒充独立科学核验。
+- 真实模板的路径错误或输出覆盖模板会直接失败。只有任务允许无模板生成时才使用显式空白兜底，并标记 `blank_explicit`。
+- 任何事实变更需同时提供 `allow_fact_change: true` 和具体 `evidence_ref`；该授权只使修改可审计，不代替来源核验。
 
-在临时测试目录（完全独立于本提交包）中，我们运行 `python scripts/self_test.py` 验证了完整闭环：
-- **模板锁定生成（v1）**：基于合成多版式 16:9 模板、含精确小数的科研摘要、数据表与测试图生成 5 页学术 `.pptx`，验证母版保留、占位符绑定、图片锁纵横比插入与 `evidence_map.json/.md` 生成。
-- **手术刀式局部编辑、受保护 Token 拦截与不变量守护（v1 -> v2）**：验证 `replace_substring` 精确子串替换与 `move_resize_shape` 几何微调；验证 **Protected-Token Guard 自动拦截**企图将 `1.84` 静默取整为 `1.8` 的非授权改写，同时放行附带 `allow_fact_change=true` 与 `evidence_ref` 的合法编辑；校验 `master_xml_preserved = true` 且未修改页面 OpenXML 哈希 `untouched_slides_preserved = true`。
-- **一键回退与渲染 PDF 像素作用域验证**：调用 `edit_deck.py --rollback --to-version v1` 校验字节级一致；使用合成多页 PDF 验证 `verify_deck.py` 的像素级作用域审计（允许页局部变更通过、越界/非允许页变更精准报错）与演讲时长总和校验；像素比对在 PyMuPDF 与 `pdftoppm`+Pillow 两种后端下均可运行，并以内置高斯模糊+灰度阈值吸收 LibreOffice 亚像素抗锯齿噪声，避免未修改页被误报。
-- **QA 与契约组装验证**：运行 `verify_deck.py` 完成越界/重叠/溢出/纵横比/备注/证据小数核查及**图/表/式编号存在性核查**（合成材料中已正确标注的 `Fig. 1 / Fig. 2 / Table 1` 不误报，伪造的 `Fig. 99` 被精准拦截为 `CITATION_NOT_IN_SOURCE` 警告）；验证 `assemble_result.py` 完整保留原始 `output_contract` 字段与 `case_id`，并合并 `intake_report.json` 的输入文件 SHA-256/字节数来源证明（本机无 `soffice` 时如实记录 `render_status = failed_no_soffice` 并将 `result.json` 诚实标为 `partial`，在装有 LibreOffice 的 Harbor 容器中执行完整 PDF+PNG 渲染）。
+### 4. 版本、导出与回退
 
-### 2. 可一键复跑的本地合成对照验证（`python scripts/self_test.py --benchmark-comparison`）
-为提供可独立复核的本地对照证据（**仅代表本地合成材料对比，不代表平台隐藏正式案例成绩**），在同一份合成论文/数据表/模板条件下对比「朴素无 Skill 脚本」与「本 Skill」的客观指标：
+每轮接受的操作同步更新当前 PPTX 哈希、实际页码、标题、PowerPoint 页面 ID、证据图、逐页差异和台账。局部修改若造成非目标部件变化，候选版本不会替换当前交付。
 
-| 客观指标 | 朴素无 Skill 基线（合成对照） | 本 Skill（`academic-ppt-gen-edit`） |
+最终 PDF/PNG 从当前 PPTX 在干净暂存目录重新生成，要求：
+
+$$\text{PPTX 页数}=\text{PDF 页数}=\text{PNG 页数}$$
+
+旧预览不能通过复用目录冒充当前结果。回退会同步证据和台账；回退或后续编辑后必须重新执行 QA、归档和结果组装。
+
+### 5. 输入、输出与适用边界
+
+**输入**：案例契约、任务说明、PDF/Markdown/TXT、CSV/TSV/XLSX、图像、真实 PPTX 模板或起始稿。  
+**运行输出**：可编辑 PPTX、真实 PDF/逐页 PNG/联系表、逐页证据、QA、逐页差异、版本快照、回退清单、审计归档及 `result.json`。
+
+**适用**：实验、综述、理论和方法类材料的常规学术汇报，以及可安全解析的 PPTX 局部编辑。  
+**边界**：不替代论文精读或科学判断；不对图片曲线进行无依据数字化；不保证任意 SmartArt、OLE、动画和复杂跨 Run 格式均可无损修改。词法数字核查不等于语义正确性证明，最终渲染仍需人工查看。完整限制见 `docs/usage_and_troubleshooting.md`。
+
+## 三、好效果：已执行验证与证据边界
+
+### 1. 真实本地端到端验证
+
+以下结果来自本提交包内可复跑的合成测试；它们不是平台隐藏案例成绩，也不是基础 Agent 对照结果。
+
+`python scripts/self_test.py` 的最终运行结果：
+
+- 5 页真实模板生成与局部编辑完成，QA **0 错误、0 警告**；
+- PPTX 5 页、PDF 5 页、PNG 5 张，真实渲染状态 `ok`；
+- 编辑前后实际 PDF 的像素作用域审查为 `pass`，仅第 2、3 页允许变化；
+- 母版和未修改页面不变量均为 `true`；
+- 回退 v1、再恢复 v2 均为字节级一致，证据哈希同步；
+- 修改 PPTX 后重用旧 QA 被拒绝 `completed`；
+- 自包含审计归档生成，最终合成契约状态为 `completed`。
+
+`python scripts/edge_case_test.py` 的最终运行结果：
+
+- 无初始证据图的 3 页 Mode B 起始稿完成局部编辑和真实渲染；
+- 不存在的形状 ID、未授权的 `3 seeds → 5 seeds` 均被阻断，交付文件哈希不变；
+- 从归档后的审计目录回退，起始稿字节级恢复；
+- `additionalProperties: false` 的严格结果契约通过 JSON Schema 校验并为 `completed`；
+- 中文规范化同名文件未碰撞，两份各 205 行的 CSV 均完整导出。
+
+### 2. 示例与真实渲染检查
+
+`examples/minimal_example/` 提供合成 `case.json`、科研摘录、页面规格和编辑操作。按其 README 的完整命令实际执行，最终 `deliverable_status=completed`，仅保留“Fig. 2 未提供”的来源不确定性。
+
+本地视觉检查使用 LibreOffice 生成真实联系表。检查曾暴露长标题侵入正文、封面副标题溢出和空白兜底母版横向坐标未缩放；V5 已修复并复测。该示例用于验证机制与接口，不代表正式案例的视觉质量或科学得分。
+
+### 3. 合成脚本对照及其限制
+
+`python scripts/self_test.py --benchmark-comparison` 使用一个刻意简化的两页脚本基线。最终本地运行得到：
+
+| 指标 | 朴素合成脚本 | 本 Skill |
 |---|---:|---:|
-| 结构与证据 QA 错误数（`qa_error_count`） | 1 | **0** |
-| 质量与事实警告数（`qa_warning_count`，含空泛标题/缺备注/虚假引用） | 4 | **0** |
-| 真实模板母版与主题色锁定 | 否 | **是** |
-| 科学数字/引用防误改保护（Protected-Token Guard） | 否 | **是（拦截 `1.84 -> 1.8`）** |
-| 逐页证据映射 + 逐页 Diff 与一键回退 | 否 | **是（字节级回退一致）** |
+| QA 错误数 | 1 | 0 |
+| QA 警告数 | 5 | 0 |
+| 页级证据图 | 无 | 有 |
+| 科学 Token 防误改 | 无 | 有 |
+| 逐页差异与回退 | 无 | 有 |
 
-### 3. 相对基础 Agent 与现有方案的结构性优势
-详细对比见 `docs/design_and_comparison.md`，另在 `references/reusable_blueprints.json` 沉淀了可直接复用的三套多场景学术骨架（10 分钟组会 / 15 分钟学位答辩 / 8 分钟会议报告）及三套局部编辑模板。概括而言：
-- **对比基础 Agent（无 Skill）**：将容易出错的 `python-pptx` 模板解析、XML 局部编辑、防连带破坏校验、PDF/PNG 渲染 QA 与契约 JSON 组装从临时手写代码升级为可复用 CLI，在 64 次请求 / 900 秒预算内可提早落盘 `v1` 并留出充足余量做多轮核验。
-- **对比开源一键转 PPT 工具（如 Markdown/Marp/Beamer 类方案）**：直接操作真实 `.pptx` 母版与占位符，支持可编辑原生表格/图表与已有演示稿的局部手术刀式编辑，而非单向静态转换。
-- **对比商用在线 PPT 插件**：全程离线可复跑、严格约束“不编造数字/不凭空重绘位图”、提供逐页论文证据映射与 OpenXML 级版本 diff/回退，满足科研汇报的可核验与可审计要求。
+该对照只证明本作品实现的检查链能够识别这组预设缺陷，不能据此推断相对比赛基础 Agent 的质量或效率增益。正式增益仍须由相同案例、相同预算和原生轨迹下的多次对照验证；本提交未填写任何未获得的平台分数。
+
+### 4. 可复核资源
+
+- `scripts/self_test.py`：真实模板、生成、编辑、双向回退、实际 PDF 像素审查、当前哈希门禁和契约组装。
+- `scripts/edge_case_test.py`：Mode B、严格 Schema、归档回退、负例操作和中文同名输入。
+- `docs/design_and_comparison.md`：方法改进、实测结果、证据边界和公平对照协议。
+- `docs/usage_and_troubleshooting.md`：依赖、完整 CLI、异常处理、已知限制和人工复核要求。

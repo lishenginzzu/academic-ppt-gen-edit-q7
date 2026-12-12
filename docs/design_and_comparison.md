@@ -1,45 +1,101 @@
-# Design Rationale, Innovation Evidence & Evaluation Protocol
+# Design Rationale, Verifiable Innovation & Comparison Protocol
 
-## 1. Core Design Philosophy
+## 1. Engineering Boundary
 
-Academic slide generation and editing is fundamentally different from generic marketing deck creation:
-- **Scientific correctness outweighs visual ornament**: A single rounded or fabricated p-value or mismatched figure caption invalidates an academic talk.
-- **Real institutional templates must be respected**: Universities, labs, and conferences mandate specific `.pptx` Slide Masters, fonts, color schemes, and footers.
-- **Iteration is the norm, not the exception**: Advisors and co-authors routinely request targeted edits ("compress Slide 3 for a 10-minute defense", "update Table 2 cell (2,3)", "swap Slide 5 and Slide 6") where collateral damage to other slides or masters is unacceptable.
+The Skill separates responsibilities that have different failure modes:
 
-To solve these systematically within the Harbor execution budget (64 requests, 900s), this Skill separates **LLM reasoning** (reading the paper, choosing the narrative arc, writing claim-driven bullets, drafting targeted edit specs) from **deterministic engineering** (inspecting OpenXML layouts, binding placeholders, locking image aspect ratios, hashing slide masters/untouched slides, rendering PDF/PNGs, auditing geometry/numbers, and assembling contract-safe JSON).
+- **Agent reasoning**: read the scientific sources, select the narrative arc, decide page roles, write source-grounded claims and notes, and translate user feedback into declarative specifications.
+- **Deterministic tools**: profile real PPTX layouts, validate data structures, preserve assets, edit targeted shapes, compare OpenXML parts, render PDF/PNG, bind artifact hashes, archive versions, and assemble the original result contract.
 
----
+This division does not automate scientific judgment. It makes the consequences of that judgment inspectable and prevents a final file from being authenticated by stale or missing checks.
 
-## 2. Comparative Positioning Matrix (Innovation Evidence)
+## 2. Method Improvements Implemented in V5
 
-| Capability Dimension | Base LLM Agent (Ad-hoc `python-pptx`) | Open-Source Generators (Marp / Beamer / Paper2Slides) | Commercial Add-ins (Copilot / Gamma / Beautiful.ai) | This Skill (`academic-ppt-gen-edit`) |
-|---|---|---|---|---|
-| **Real `.pptx` Master & Placeholder Lock** | Often creates blank slides with hardcoded coordinates, breaking theme/footers | Mostly outputs Markdown/PDF/HTML; weak native `.pptx` master fidelity | Uses proprietary cloud templates; struggles with arbitrary local university `.pptx` masters | Inspects real `.pptx` masters/layouts via `inspect_pptx.py` and binds real placeholders |
-| **Surgical Local Editing + Zero Collateral Damage** | Re-writes whole deck or mutates styles unpredictably across slides | Requires regenerating entire deck from source | Manual GUI edits; no programmatic isolation guarantee | `edit_deck.py` edits exact `(slide_index, shape_id)` (`replace_substring`, `move_resize_shape`, etc.) with **Protected-Token Guard** + **OpenXML SHA-256 invariance guard** + **PDF Pixel-Diff Scope Audit** |
-| **Figure Provenance Policy (Crop vs Replot)** | Frequently invents synthetic matplotlib curves or stretches raster images | Often drops figures or embeds raw uncropped pages | Often inserts decorative stock art | Classifies assets (`original_figure_crop` vs `replotted_from_exact_table` vs `missing_source_flagged`); locks aspect ratio; prohibits fake curves |
-| **Slide-Level Evidence & Numeric Grounding** | Ad-hoc; prone to casual rounding (`94.37%` → `94%`) | Rarely emits machine-readable slide-to-paper locator maps | No paper-to-slide provenance ledger | Mandatory `evidence_map.json/.md` + automated decimal-number corpus check in `verify_deck.py` |
-| **Version Ledger, Slide Diff & Rollback** | Overwrites `.pptx` in place; loses history after 2–3 turns | Git works on Markdown, not native `.pptx` shapes/notes | Cloud version history; not CLI-auditable or offline | Immutable `versions/v{N}.pptx` snapshots + `diff_*.json/.md` + one-command `--rollback` |
-| **Closed-Loop Render & Layout QA** | Frequently skips PDF/PNG export or misses overlap/overflow | Relies on manual visual inspection | Cloud preview only; no offline QA JSON | Automated LibreOffice PDF + PNG + `contact_sheet.png` + bounds/overlap/overflow/font/notes QA |
+### Current-artifact identity
 
-### Clear Scope Boundaries
-- This Skill does **not** replace interactive graphic design software for custom vector illustrations or complex animation choreography.
-- When LibreOffice is absent from a host environment, structural/XML QA still runs, while visual PDF/PNG verification is honestly flagged as incomplete (`partial`) rather than bypassed.
+The builder and editor record the PPTX SHA-256 in evidence and version metadata. The verifier records the same identity plus PDF and per-page PNG hashes/page counts. The assembler independently recomputes the current PPTX identity and refuses `completed` when QA, evidence, PDF, or PNG files belong to another version.
 
----
+This closes a specific failure left in V4: a deck edited after QA could still reuse the earlier report and previews.
 
-## 3. Reproducible Fair-Comparison Protocol (Base Agent vs Skill Agent)
+### Transactional local editing
 
-To objectively verify quality gain and efficiency gain under identical paper, template, and runtime budgets (as in Harbor's 3-case × 3-repetition evaluation):
+Edits are applied to a candidate file rather than directly overwriting the delivery. Exact-selector failures, unauthorized scientific-token changes, or master/layout/theme/notes-master/untouched-slide collateral reject the candidate. Only an accepted candidate updates the delivery, snapshots, evidence, diffs, ledger, and rollback manifest.
 
-1. **Identical Inputs & Constraints**: Both Base Agent and Skill Agent receive the exact same `/input/case.json`, `task.md`, source PDF/tables, real `.pptx` template (and starting deck for edit cases), and identical 64-request / 900-second budget.
-2. **Objective Quality Metrics**:
-   - **Template Preservation Rate**: Master XML SHA-256 match + footer/theme retention.
-   - **Layout Integrity**: Count of `SHAPE_OUT_OF_BOUNDS`, `SHAPE_OVERLAP`, `IMAGE_ASPECT_DISTORTION`, and `POSSIBLE_TEXT_OVERFLOW` errors in `verify_deck.py`.
-   - **Scientific & Numeric Fidelity**: Zero fabricated figures/curves; exact match of key metrics/units/citations against `evidence_map.json` and source files.
-   - **Edit Isolation**: On local edit tasks, `untouched_slides_preserved == true` and availability of slide-by-slide diff + working rollback.
-   - **Contract & Render Completeness**: Valid `result.json` preserving all `output_contract` fields + real non-empty PDF and per-slide PNG previews.
-3. **Objective Efficiency Metrics**:
-   - Model turns to first valid rendered `v1` deliverable.
-   - Number of failed/retried script executions and layout-rework rounds.
-   - Wall-clock runtime within the 900-second ceiling.
+The invariance check extends beyond slide-master XML to related OPC parts. It remains a technical integrity check, not proof that the edited claim is scientifically correct.
+
+### Evidence and rollback state synchronization
+
+Every accepted edit or rollback updates page numbers, actual titles, PowerPoint slide IDs, deck version, and PPTX hash. A Mode B deck without a map receives a non-empty `uncertain_source_gap` inventory; the status explicitly says that the starting PPTX is not independent scientific verification.
+
+The audit archive copies editable snapshots and rewrites paths. `edge_case_test.py` performs rollback from that archive and checks byte equality with the original starting deck.
+
+### Contract-safe delivery
+
+The assembler supports field-list contracts and JSON Schema-style contracts, including nested properties and `additionalProperties: false`. Unknown required values must come from truthful extra fields. Missing values or invalid schema results downgrade delivery instead of silently retaining `null` placeholders.
+
+## 3. Local Evidence Actually Produced
+
+All evidence below comes from synthetic text-only fixtures that generate real runtime PPTX/PDF/PNG files in temporary directories. These are not official cases, base-Agent trajectories, or platform scores.
+
+### `self_test.py`
+
+Observed in the final V5 run:
+
+- five-slide real-template generation and local editing;
+- zero QA errors and zero QA warnings;
+- five PDF pages and five PNG previews for five PPTX slides;
+- actual pre-edit/post-edit PDF pixel-scope status `pass`, with only Slides 2–3 allowed to change;
+- master and untouched-slide invariance `true`;
+- rollback to v1 and restoration of v2 both byte-exact, with evidence hashes synchronized;
+- current evidence hash matches final QA hash;
+- a PPTX modified after QA is rejected for `completed` delivery;
+- self-contained audit archive created;
+- final synthetic contract status `completed`.
+
+### `edge_case_test.py`
+
+Observed in the final V5 run:
+
+- Mode B baseline evidence created for a three-slide starting deck with no initial map;
+- three real PDF/PNG pages, zero QA errors;
+- nonexistent shape ID and unauthorized `3 seeds → 5 seeds` both blocked without changing the delivery hash;
+- rollback from the archived audit restored the starting deck byte-for-byte;
+- strict `additionalProperties: false` result passed JSON Schema validation and was `completed`;
+- Chinese names that normalize to the same ASCII stem did not collide;
+- two 205-row CSV inputs were fully exported without truncation.
+
+### Minimal example visual review
+
+The documented minimal example was run through `assemble_result.py` and returned `completed`. Its four-page LibreOffice contact sheet was inspected. This review exposed and led to fixes for long-title intrusion, cover-subtitle overflow, and unscaled built-in blank-layout coordinates. The final example returned zero QA errors/warnings and retained its explicit missing-Fig.-2 uncertainty.
+
+## 4. What the Synthetic Comparison Does and Does Not Show
+
+`self_test.py --benchmark-comparison` constructs a deliberately naive two-page script deck with a wrong page count, generic title, missing notes, rounded value, and fabricated citation. In the final local run:
+
+| Metric | Naive synthetic script | Skill pipeline |
+|---|---:|---:|
+| QA errors | 1 | 0 |
+| QA warnings | 5 | 0 |
+| Evidence map emitted | No | Yes |
+| Protected-token guard | No | Yes |
+| Version diff and rollback | No | Yes |
+
+These counts describe that fixture only. They do **not** estimate improvement over the competition's base Agent, scientific content quality, or human-rated visual quality. The comparison is useful as a regression test for whether the claimed mechanisms execute, not as proof of the official 25-point usage-gain dimension.
+
+## 5. Fair Base-Agent Evaluation Protocol
+
+The official comparison must use the same case materials and constraints for both conditions. For each repetition, preserve native trajectories and record:
+
+1. **Completion**: required page count/order/roles/notes, editable PPTX, full PDF/PNG, and valid original output contract.
+2. **Scientific fidelity**: exact key values, units, figure/table labels, and page-level source locators checked against the original material; include negative findings and missing evidence.
+3. **Template integrity**: real master/layout use, footer/theme retention, missing-font disclosures, and exported visual inspection.
+4. **Edit isolation**: untouched-part invariance, actual rendered changes limited to requested pages where applicable, and successful rollback.
+5. **Efficiency**: model requests and wall-clock time to first valid rendered checkpoint, failed command count, manual repair count, and final total runtime.
+
+Report all repetitions rather than selecting the best run. Do not replace the base Agent with the deliberately naive script in any formal claim.
+
+## 6. Scope Boundary with Other Presentation Approaches
+
+The package is most useful when a task requires native PPTX editing, existing institutional masters, source-level audit trails, and repeated local changes. A one-way document renderer may be simpler when native PPTX editing, version rollback, and per-page evidence are not required. Interactive design software remains necessary for complex vector illustration, animation, SmartArt-heavy revision, and detailed visual art direction.
+
+No claim of superiority over a specific commercial product or external open-source system is made without a versioned, reproducible comparison.

@@ -162,7 +162,17 @@
                       "required": ["name", "values"],
                       "properties": {
                         "name": { "type": "string" },
-                        "values": { "type": "array", "items": { "type": "number" } }
+                        "values": { "type": "array", "items": { "type": "number" } },
+                        "value_labels": {
+                          "type": "array",
+                          "items": { "type": "string" },
+                          "description": "Optional exact source-formatted labels, one per value."
+                        },
+                        "error_bars": {
+                          "type": "array",
+                          "items": { "type": "number" },
+                          "description": "Optional error magnitudes, one per value; academic charts only."
+                        }
                       }
                     }
                   },
@@ -188,7 +198,7 @@
             "minItems": 1,
             "items": {
               "type": "object",
-              "required": ["source_file", "locator", "claim_or_fact"],
+              "required": ["source_file", "locator", "claim_or_fact", "exact_values"],
               "properties": {
                 "source_file": { "type": "string" },
                 "locator": { "type": "string", "description": "e.g., p.4 Section 3.2, Table 1 row 3, Fig. 2" },
