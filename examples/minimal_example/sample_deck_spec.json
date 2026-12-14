@@ -18,7 +18,7 @@
       "slide_id": "S01_title",
       "role": "title",
       "title": "Adaptive Sparse Attention for Long-Context Molecular Graphs",
-      "subtitle": "54.5% Lower Latency & 62.0% Lower Memory Without Sacrificing Energy Accuracy",
+      "subtitle": "Reducing O(N^2) Memory & Latency Without Sacrificing Energy Accuracy",
       "speaker_notes": "Introduce the title, authors, and core thesis: RGSA cuts latency by 54.5% and memory by 62.0% on long-context molecular graphs.",
       "estimated_seconds": 25,
       "evidence_refs": [

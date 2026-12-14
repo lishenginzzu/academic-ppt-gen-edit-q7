@@ -45,17 +45,17 @@ Every visual asset must be classified before insertion:
    - Inspect layouts with `inspect_pptx.py` first; populate real placeholders (`title`, `body`, `picture`, `content`) instead of drawing ad-hoc textboxes over them.
    - Never overwrite master theme colors, master font families, or slide footers/slide numbers unless the task explicitly instructs a style change.
 2. **Zero Collateral Damage on Local Edits**:
-   - Use `edit_deck.py` with targeted `slide_index` and a unique `shape_id`/`placeholder_idx`/`shape_name`/`match_text`.
-   - Preserve existing run formatting (`preserve_run_style: true`) when replacing text. Exact replacement inside one run is safest; inspect mixed formatting after cross-run or cross-paragraph replacements.
-   - Require the transactional **master/layout/theme/notes-master & untouched-slide invariance check** to pass before a candidate becomes the delivery.
+   - Use `edit_deck.py` with targeted `slide_index` and `shape_name`/`shape_id`/`placeholder_idx`.
+   - Preserve existing run formatting (`preserve_run_style: true`) when replacing text.
+   - Verify via `edit_deck.py`'s automated **Master XML Hash & Untouched-Slide Invariance Check** that non-target slides and slide masters remain untouched.
 3. **Traceable Versioning & Rollback**:
-   - Keep immutable snapshots (`v1.pptx`, `v2.pptx`, ...) in `/app/work/versions/` and archive them under `/app/output/audit/versions/`.
-   - Emit machine-readable and Markdown diffs plus `rollback_manifest.json` after every accepted edit round; synchronize evidence and ledger hashes after rollback.
+   - Keep immutable snapshots (`v1.pptx`, `v2.pptx`, ...) in `/app/work/versions/`.
+   - Emit both machine-readable (`diff_v1_to_v2.json`) and human-readable (`diff_v1_to_v2.md`) diffs plus `rollback_manifest.json` after every edit round.
 
 ## 5. Rendering & Visual QA Gate
 A deck is **not done** until `verify_deck.py` runs real LibreOffice PDF conversion + PNG rasterization and checks:
 - Slide count matches task constraints.
 - Zero severe shape overlap or out-of-bounds overflow.
-- Zero broken/stretched images (aspect-ratio distortion above 6% is flagged).
+- Zero broken/stretched images (aspect ratio distortion ≤ 5%).
 - Font availability check against installed system fonts (flagging missing fonts honestly).
 - Numeric & evidence cross-check passes without ungrounded figures.

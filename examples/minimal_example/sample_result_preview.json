@@ -1,5 +1,5 @@
 {
-  "_example_notice": "ILLUSTRATIVE SELECTED-FIELD PREVIEW ONLY - NOT A CAPTURED OFFICIAL CASE OUTPUT",
+  "_example_notice": "ILLUSTRATIVE PREVIEW ONLY - NOT AN OFFICIAL CASE OUTPUT",
   "case_id": "example-synthetic-001",
   "status": "completed",
   "generated_at": "2026-12-10T00:00:00+00:00",
@@ -7,10 +7,10 @@
     "pptx_path": "/app/output/presentation.pptx",
     "pdf_preview_path": "/app/output/qa/render/presentation.pdf",
     "png_preview_paths": [
-      "/app/output/qa/render/slides_png/slide_001.png",
-      "/app/output/qa/render/slides_png/slide_002.png",
-      "/app/output/qa/render/slides_png/slide_003.png",
-      "/app/output/qa/render/slides_png/slide_004.png"
+      "/app/output/qa/render/slides_png/slide-001.png",
+      "/app/output/qa/render/slides_png/slide-002.png",
+      "/app/output/qa/render/slides_png/slide-003.png",
+      "/app/output/qa/render/slides_png/slide-004.png"
     ],
     "contact_sheet_path": "/app/output/qa/render/contact_sheet.png",
     "evidence_map_path": "/app/output/audit/evidence_map.json",

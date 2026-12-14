@@ -133,7 +133,6 @@ def inspect_shape_fonts(shape: Any) -> Dict[str, Any]:
 
 
 def iter_shapes_recursive(shapes: Any, group_path: str = "") -> List[Tuple[Any, str]]:
-    """Yield (shape, group_path) including leaf shapes nested inside GroupShapes."""
     out: List[Tuple[Any, str]] = []
     for sh in shapes:
         if hasattr(sh, "shapes") and str(getattr(sh, "shape_type", "")).endswith("GROUP (6)"):

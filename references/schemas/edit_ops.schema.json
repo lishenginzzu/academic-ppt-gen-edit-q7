@@ -1,18 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://academic-ppt-skill.local/schemas/edit_ops.schema.json",
-  "title": "Academic PPT Transactional Local Edit Operations",
-  "description": "Declarative isolated edits with rationale, evidence linkage, scientific-token protection, and master/untouched-slide invariance checks.",
+  "title": "Academic PPT Surgical Local Edit Operations",
+  "description": "Declarative, isolated edit operations with rationale, evidence linkage, and untouched-slide/master invariance checks.",
   "type": "object",
   "required": ["edit_round", "rationale", "operations"],
   "properties": {
-    "edit_round": { "type": "string", "minLength": 1 },
-    "rationale": { "type": "string", "minLength": 1 },
+    "edit_round": { "type": "string", "description": "e.g., v1_to_v2 or round_1_advisor_feedback" },
+    "rationale": { "type": "string", "description": "High-level reason for this edit round" },
     "preserve_master_invariant": { "type": "boolean", "default": true },
     "enforce_protected_tokens": {
       "type": "boolean",
       "default": true,
-      "description": "Protect integers, formatted numbers, percentages, scientific notation, units and Fig/Table/Eq citations. Intentional changes require allow_fact_change=true and a concrete evidence_ref."
+      "description": "Block cosmetic/local text edits that silently alter numbers, percentages, or Fig/Table/Eq citations unless allow_fact_change=true and evidence_ref is provided."
     },
     "operations": {
       "type": "array",
@@ -24,17 +24,29 @@
           "op": {
             "type": "string",
             "enum": [
-              "update_title", "replace_shape_text", "replace_substring", "replace_bullets",
-              "move_resize_shape", "update_notes", "update_table_cell", "replace_image",
-              "insert_image", "reorder_slides", "delete_slide", "insert_slide_from_layout"
+              "update_title",
+              "replace_shape_text",
+              "replace_substring",
+              "replace_bullets",
+              "move_resize_shape",
+              "update_notes",
+              "update_table_cell",
+              "replace_image",
+              "insert_image",
+              "reorder_slides",
+              "delete_slide",
+              "insert_slide_from_layout"
             ]
           },
-          "slide_index": { "type": "integer", "minimum": 1 },
-          "shape_name": { "type": ["string", "null"], "description": "Unique exact shape name; substring fallback is not allowed." },
-          "shape_id": { "type": ["integer", "null"] },
-          "placeholder_idx": { "type": ["integer", "null"] },
-          "match_text": { "type": ["string", "null"], "description": "Unique text substring, including supported grouped shapes." },
-          "old_text": { "type": ["string", "null"] },
+          "slide_index": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1-based slide index in the input deck before this round (for single-slide ops)"
+          },
+          "shape_name": { "type": ["string", "null"], "description": "Exact shape name from deck_inventory.json" },
+          "shape_id": { "type": ["integer", "null"], "description": "Exact shape_id from deck_inventory.json" },
+          "placeholder_idx": { "type": ["integer", "null"], "description": "Placeholder idx if targeting a template placeholder" },
+          "old_text": { "type": ["string", "null"], "description": "Exact substring to match for replace_substring" },
           "new_text": { "type": ["string", "null"] },
           "left_in": { "type": ["number", "null"] },
           "top_in": { "type": ["number", "null"] },
@@ -47,7 +59,7 @@
           "allow_fact_change": {
             "type": "boolean",
             "default": false,
-            "description": "Must be accompanied by a concrete evidence_ref; authorization does not validate the scientific claim."
+            "description": "Must be true (together with evidence_ref) to intentionally alter a protected number or citation."
           },
           "bullets": {
             "type": "array",
@@ -75,61 +87,19 @@
             "items": { "type": "number" },
             "minItems": 4,
             "maxItems": 4,
-            "description": "[left, top, width, height] in inches; must remain within slide bounds."
+            "description": "[left, top, width, height] in inches for insert_image"
           },
           "new_order": {
             "type": "array",
             "items": { "type": "integer", "minimum": 1 },
-            "description": "Complete 1-based permutation of the input slide indices."
+            "description": "1-based permutation of slide indices for reorder_slides"
           },
           "layout_idx": { "type": "integer", "minimum": 0 },
           "insert_at": { "type": "integer", "minimum": 1 },
-          "slide_spec": { "type": "object" },
-          "reason": { "type": "string", "minLength": 1 },
-          "evidence_ref": { "type": ["string", "null"] }
-        },
-        "allOf": [
-          {
-            "if": { "properties": { "op": { "enum": ["update_title", "replace_shape_text", "update_notes"] } } },
-            "then": { "required": ["slide_index", "new_text"] }
-          },
-          {
-            "if": { "properties": { "op": { "const": "replace_substring" } } },
-            "then": { "required": ["slide_index", "old_text", "new_text"] }
-          },
-          {
-            "if": { "properties": { "op": { "const": "replace_bullets" } } },
-            "then": { "required": ["slide_index", "bullets"] }
-          },
-          {
-            "if": { "properties": { "op": { "const": "move_resize_shape" } } },
-            "then": { "required": ["slide_index"] }
-          },
-          {
-            "if": { "properties": { "op": { "const": "update_table_cell" } } },
-            "then": { "required": ["slide_index", "row", "col", "new_text"] }
-          },
-          {
-            "if": { "properties": { "op": { "const": "replace_image" } } },
-            "then": { "required": ["slide_index", "image_path"] }
-          },
-          {
-            "if": { "properties": { "op": { "const": "insert_image" } } },
-            "then": { "required": ["slide_index", "image_path", "box_inches"] }
-          },
-          {
-            "if": { "properties": { "op": { "const": "reorder_slides" } } },
-            "then": { "required": ["new_order"] }
-          },
-          {
-            "if": { "properties": { "op": { "const": "delete_slide" } } },
-            "then": { "required": ["slide_index"] }
-          },
-          {
-            "if": { "properties": { "op": { "const": "insert_slide_from_layout" } } },
-            "then": { "required": ["slide_spec"] }
-          }
-        ]
+          "slide_spec": { "type": "object", "description": "Inline slide object for insert_slide_from_layout" },
+          "reason": { "type": "string", "description": "Why this specific edit is made" },
+          "evidence_ref": { "type": ["string", "null"], "description": "Source locator backing the edit" }
+        }
       }
     }
   }
