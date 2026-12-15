@@ -32,9 +32,9 @@
 | Stage 1 盘点与早落盘 | `scripts/inspect_workspace.py` | 一键读取 `/input/case.json`、`task.md`、`environment/resources.yaml`，对所有原始输入文件计算 SHA-256 哈希，识别依赖与系统字体（`fc-list`），并立即初始化保留 `case_id` 与全部 `output_contract` 字段的 `/app/output/result.json` 断点。 |
 | Stage 2 解析 | `scripts/extract_sources.py` & `scripts/inspect_pptx.py` | 真实解析 PDF 文本（带页码锚点）、CSV/XLSX 数据表与嵌入图像，并支持高 DPI 区域裁切；深度剖析 `.pptx` 模板母版、全部 `slide_layout` 占位符几何、主题色/字体与既有页面形状树及规范化 XML 哈希。 |
 | Stage 3A 生成 | `scripts/build_deck.py` | 依据声明式 `deck_spec.json` 与真实 `.pptx` 模板生成可编辑演示稿：**按占位符真实几何结构智能匹配母版版式（自动避开底标题版式）、自动继承模板主题色（`accent1/accent2/dk1/lt2`）、长标题自动防折行压正文、支持 `kpi_cards` / `process_steps` / 非重叠 `key_takeaway` / 300 DPI `academic_chart` 及结构化演讲备注**；自动保存 `versions/v1.pptx`、`evidence_map.json/.md` 与 `version_ledger.json`。 |
-| Stage 3B 手术刀编辑 | `scripts/edit_deck.py` | 依据 `edit_ops.json` 对指定页面/形状（**递归支持组合形状 GroupShape 及 `match_text` 定位**）执行局部编辑；`replace_substring` 采用 Run/段落原地替换以完整保留粗体/颜色/多级项目符号；**零摩擦 Protected-Token Guard（拦截无 `evidence_ref` 授权的静默小数/百分比/图号篡改）**；编辑后自动同步 `evidence_map.json` 并通过 OpenXML SHA-256 哈希校验母版与未修改页面零连带破坏，生成 `diff_*.json/.md` 与一键回退清单。 |
-| Stage 4 渲染与双重 QA | `scripts/verify_deck.py` | 使用隔离配置文件调用 LibreOffice 真实导出 PDF 并栅格化逐页 PNG 与 `contact_sheet.png`；自动检查页数、时长总和偏差、越界、重叠、文本溢出、图片纵横比、容器缺失字体、演讲备注、小数证据锚定及**引用的图/表/式编号是否真实存在于来源文本**；**支持修改前后 PDF 像素级作用域比对（Pixel-Diff Scope Audit）**，双重证明未修改页面零视觉变化且局部改动未撑爆边界。 |
-| Stage 5 契约组装 | `scripts/assemble_result.py` | 读取原始 `/input/case.json` 的 `output_contract` 与 `case_id`，校验所有实际产物文件存在且非空，如实汇总 `status`、`sources`、`evidence_mapping`、`changes` 与 `uncertainties`，输出合法的 `/app/output/result.json`。 |
+| Stage 3B 手术刀编辑 | `scripts/edit_deck.py` | 依据 `edit_ops.json`（完整支持 12 种编辑操作，**递归支持组合形状 GroupShape 及 `match_text` 定位**）执行局部编辑；`replace_substring` 采用 Run/段落原地替换以保留粗体/颜色/多级项目符号；**零摩擦 Protected-Token Guard**；Mode B 无既有证据表时**自动初始化逐页 `evidence_map.json/.md`**，并通过 OpenXML SHA-256 哈希校验母版与未修改页面零连带破坏，生成 `diff_*.json/.md` 与一键回退清单。 |
+| Stage 4 渲染与双重 QA | `scripts/verify_deck.py` | 使用隔离配置文件调用 LibreOffice 真实导出 PDF 并栅格化逐页 PNG 与 `contact_sheet.png`；**内置基于 Pillow 的真实渲染 PNG 视觉密度与边缘裁切评分表（留白率、外缘裁切风险、视觉元素计数）**，让纯文本推理模型也能感知渲染版面质量；自动检查页数、时长偏差、越界、重叠、溢出、图片纵横比、容器缺失字体、演讲备注、以及覆盖文本/表格/GroupShape 的小数与图号核验，并支持修改前后 PDF 像素级作用域比对。 |
+| Stage 5 契约组装 | `scripts/assemble_result.py` | 读取原始 `/input/case.json` 的 `output_contract` 与 `case_id`，**自动语义填充常见契约字段并报告剩余未填字段（配合 `--extra-fields` 零遗漏）**，校验所有实际产物文件存在且非空，如实汇总 `status`、`sources`、`evidence_mapping`、`changes` 与 `uncertainties`，输出合法的 `/app/output/result.json`。 |
 
 ### 2. 输入、输出与适用条件
 - **输入**：`/input/case.json`、`task.md` 及实际科研材料（PDF 论文、CSV/XLSX 数据表、图像、真实 `.pptx` 模板，及编辑任务所需的起始 `.pptx`）。
@@ -54,8 +54,9 @@
 - **一键回退与渲染 PDF 像素作用域验证**：调用 `edit_deck.py --rollback --to-version v1` 校验字节级一致；使用合成多页 PDF 验证 `verify_deck.py` 的像素级作用域审计（允许页局部变更通过、越界/非允许页变更精准报错）与演讲时长总和校验；像素比对在 PyMuPDF 与 `pdftoppm`+Pillow 两种后端下均可运行，并以内置高斯模糊+灰度阈值吸收 LibreOffice 亚像素抗锯齿噪声，避免未修改页被误报。
 - **QA 与契约组装验证**：运行 `verify_deck.py` 完成越界/重叠/溢出/纵横比/备注/证据小数核查及**图/表/式编号存在性核查**（合成材料中已正确标注的 `Fig. 1 / Fig. 2 / Table 1` 不误报，伪造的 `Fig. 99` 被精准拦截为 `CITATION_NOT_IN_SOURCE` 警告）；验证 `assemble_result.py` 完整保留原始 `output_contract` 字段与 `case_id`，并合并 `intake_report.json` 的输入文件 SHA-256/字节数来源证明（本机无 `soffice` 时如实记录 `render_status = failed_no_soffice` 并将 `result.json` 诚实标为 `partial`，在装有 LibreOffice 的 Harbor 容器中执行完整 PDF+PNG 渲染）。
 
-### 2. 相对基础 Agent 与现有方案的结构性优势
-详细对比见 `docs/design_and_comparison.md`。概括而言：
-- **对比基础 Agent（无 Skill）**：将容易出错的 `python-pptx` 模板解析、XML 局部编辑、防连带破坏校验、PDF/PNG 渲染 QA 与契约 JSON 组装从临时手写代码升级为可复用 CLI，在 64 次请求 / 900 秒预算内可提早落盘 `v1` 并留出充足余量做多轮核验。
+### 2. 相对基础 Agent、科学空间能力与现有方案的结构性优势
+详细对比矩阵与可复跑合成题集见 `docs/design_and_comparison.md` 与 `examples/benchmark_suite/`。概括而言：
+- **对比基础 Agent（无 Skill）**：将容易出错的 `python-pptx` 模板解析、XML 局部编辑、防连带破坏校验、PDF/PNG 渲染与视觉密度 QA、以及契约 JSON 组装从临时手写代码升级为可复用 CLI，在 64 次请求 / 900 秒预算内可提早落盘 `v1` 并留出充足余量做多轮核验。
+- **对比科学空间平台原生能力（Bohrium / ScienceOS）**：科学空间擅长上游文献检索、论文问答与科研任务编排，本 Skill 作为其**下游确定性演示工程与审计层**互补衔接，补齐真实 `.pptx` 母版/占位符锁定、OpenXML 级无连带破坏局部编辑、渲染 PNG 视觉密度审计与一键版本回退能力。
 - **对比开源一键转 PPT 工具（如 Markdown/Marp/Beamer 类方案）**：直接操作真实 `.pptx` 母版与占位符，支持可编辑原生表格/图表与已有演示稿的局部手术刀式编辑，而非单向静态转换。
 - **对比商用在线 PPT 插件**：全程离线可复跑、严格约束“不编造数字/不凭空重绘位图”、提供逐页论文证据映射与 OpenXML 级版本 diff/回退，满足科研汇报的可核验与可审计要求。

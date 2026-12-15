@@ -325,14 +325,17 @@ def write_bullets(
     except Exception:
         pass
 
-    # Adaptive slight shrink if bullet count is high to avoid overflow
-    total_chars = sum(
-        len(b["text"] if isinstance(b, dict) else str(b)) for b in bullets
+    # Adaptive slight shrink if bullet count or CJK-weighted density is high to avoid overflow
+    weighted_chars = sum(
+        sum(1.8 if ord(ch) > 127 else 1.0 for ch in (b["text"] if isinstance(b, dict) else str(b)))
+        for b in bullets
     )
     adaptive_pt = base_font_pt
-    if adaptive_pt is None and (len(bullets) >= 5 or total_chars > 260):
+    if adaptive_pt is None and (len(bullets) >= 6 or weighted_chars > 340):
+        adaptive_pt = 13.0
+    elif adaptive_pt is None and (len(bullets) >= 5 or weighted_chars > 250):
         adaptive_pt = 14.0
-    elif adaptive_pt is None and total_chars > 180:
+    elif adaptive_pt is None and weighted_chars > 180:
         adaptive_pt = 15.5
 
     for idx, item in enumerate(bullets):
@@ -410,7 +413,17 @@ def add_visual_into_box(
     slide_tag: str,
 ) -> Dict[str, Any]:
     """Render an image, native table, native chart, or honest missing-figure box inside bounds."""
-    kind = visual.get("kind", "placeholder_missing")
+    raw_kind = str(visual.get("kind") or "placeholder_missing").strip().lower()
+    kind_aliases = {
+        "image": "image_file",
+        "figure": "image_file",
+        "picture": "image_file",
+        "img": "image_file",
+        "table": "native_table",
+        "chart": "native_chart",
+        "matplotlib_chart": "academic_chart",
+    }
+    kind = kind_aliases.get(raw_kind, raw_kind)
     caption = str(visual.get("caption") or "").strip()
     source_label = str(visual.get("source_label") or "").strip()
 
@@ -425,7 +438,7 @@ def add_visual_into_box(
     }
 
     if kind == "image_file":
-        raw_path = visual.get("path")
+        raw_path = visual.get("path") or visual.get("image_path") or visual.get("file")
         img_path = Path(raw_path) if raw_path else None
         if img_path and not img_path.is_absolute() and not img_path.exists():
             alt = spec_dir / img_path

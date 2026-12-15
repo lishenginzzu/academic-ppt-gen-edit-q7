@@ -53,7 +53,20 @@ python "$SKILL_DIR/scripts/extract_sources.py" \
 ```
 
 ### Step 3A: Mode A — Build Template-Locked Deck (`v1`)
-Author `/app/work/deck_spec.json` (schema: `references/schemas/deck_spec.schema.json`; blueprints: `references/reusable_blueprints.json`). Every slide requires `evidence_refs` with `source_file`, `locator`, `claim_or_fact`, and `exact_values`.
+Author `/app/work/deck_spec.json` (full schema: `references/schemas/deck_spec.schema.json`; blueprints: `references/reusable_blueprints.json`). Every slide requires `evidence_refs` (`source_file`, `locator`, `claim_or_fact`, `exact_values`). Use these ready-to-paste visual blocks to elevate slides beyond plain bullets:
+```json
+{
+  "kpi_cards": [{"label": "Accuracy", "value": "94.37%", "delta": "+2.12% vs Base"}],
+  "process_steps": [{"title": "1. Encode", "detail": "Extract multi-scale features"}],
+  "key_takeaway": "One-sentence synthesis anchored to exact metrics.",
+  "visual": {"kind": "academic_chart", "caption": "Fig. 2: Main comparison.", "chart_data": {
+    "chart_type": "column_clustered", "unit": "Score (%)", "categories": ["Base", "Ours"],
+    "series": [{"name": "Test", "values": [92.25, 94.37], "error_bars": [0.31, 0.18]}]
+  }},
+  "notes": {"transition": "Next we evaluate...", "emphasis": "Highlight 94.37%.", "backup_qa": "Ablation in Table 2."}
+}
+```
+(For cropped paper figures use `"visual": {"kind": "image_file", "path": "...", "caption": "...", "source_label": "Fig. 1"}`; for exact data tables use `"kind": "native_table"`.)
 ```bash
 python "$SKILL_DIR/scripts/build_deck.py" \
   --spec /app/work/deck_spec.json --template /input/template.pptx \
@@ -67,7 +80,10 @@ cp "$STARTING_DECK" /app/output/presentation.pptx
 python "$SKILL_DIR/scripts/verify_deck.py" \
   --pptx /app/output/presentation.pptx --out-dir /app/work/baseline_qa --target-slides <N>
 ```
-Apply targeted edits via `/app/work/edit_ops.json` (schema: `references/schemas/edit_ops.schema.json`). Target shapes by `shape_id`, `placeholder_idx`, `shape_name`, or `match_text` (recursively supports `GroupShape`s). Prefer `replace_substring` (in-place run/paragraph preservation) and `move_resize_shape`. Always include `evidence_ref` when intentionally changing a number or citation.
+Apply targeted edits via `/app/work/edit_ops.json` (schema: `references/schemas/edit_ops.schema.json`).
+- **All 12 supported ops**: `update_title`, `replace_substring` (in-place run/style preservation), `replace_shape_text`, `replace_bullets`, `update_table_cell`, `replace_image`, `insert_image`, `move_resize_shape`, `update_notes`, `insert_slide_from_layout`, `delete_slide`, `reorder_slides`.
+- Target shapes by `shape_id`, `placeholder_idx`, `shape_name`, or `match_text` (recursively supports `GroupShape`s). Always include `evidence_ref` when intentionally changing a number or citation.
+- Mode B automatically bootstraps `/app/work/evidence_map.json` and `.md` if absent.
 ```bash
 python "$SKILL_DIR/scripts/edit_deck.py" \
   --in-pptx /app/output/presentation.pptx --ops /app/work/edit_ops.json \
@@ -87,9 +103,10 @@ python "$SKILL_DIR/scripts/verify_deck.py" \
   --evidence-map /app/work/evidence_map.json --source-dir /app/work/extracted
 ```
 - For Mode B local edits (unchanged slide count/order), append `--before-pdf /app/work/baseline_qa/render/presentation.pdf --allow-visual-slides 2,3` to prove zero visual bleed via pixel-diff (anti-aliasing tolerant).
-- Inspect `/app/output/qa/qa_report.md` and `contact_sheet.png`. Fix any real layout `ERROR` or missing/ungrounded citation via `edit_deck.py`, then re-run `verify_deck.py`.
+- Inspect `/app/output/qa/qa_report.md` (especially the **Per-Slide Visual & Density Scorecard**: `Whitespace %`, `Density`, `Visuals`, and `Edge Clip Risk`) and `contact_sheet.png`. Fix any real layout `ERROR`, `edge_clip_risk: YES`, `crowded` slide, or missing/ungrounded citation via `edit_deck.py`, then re-run `verify_deck.py`.
 
 ### Step 5: Archive Audit & Assemble Contract-Safe `result.json`
+If `/input/case.json` or `task.md` specifies a required output filename (e.g., `deck.pptx` or `preview.pdf`), copy the final `.pptx` / `.pdf` to that exact path in `/app/output/` as well.
 ```bash
 mkdir -p /app/output/audit
 cp /app/work/evidence_map.* /app/work/version_ledger.json /app/work/rollback_manifest.json /app/work/diff_* /app/output/audit/ 2>/dev/null || true
@@ -102,6 +119,7 @@ python "$SKILL_DIR/scripts/assemble_result.py" \
   --intake-report /app/work/intake_report.json \
   --out /app/output/result.json
 ```
+Check `unfilled_contract_fields` in stdout: if any custom `output_contract` key is still `null`, write `/app/work/extra_contract.json` with those exact keys and re-run `assemble_result.py --extra-fields /app/work/extra_contract.json`.
 
 ## 4. References & Exception Playbook
 - `references/exception_playbook.md`: handling `MISSING_FIGURE`, `RASTER_NO_EXTRACT`, `SLOT_OVERFLOW`, `FONT_MISSING`, `SLIDE_BUDGET_VIOLATION`, `RENDER_FAILURE`.

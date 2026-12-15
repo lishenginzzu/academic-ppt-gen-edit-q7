@@ -369,13 +369,20 @@ def apply_operations(
             token_audit = enforce_protected_tokens(idx, op_type, old_t, new_t, op, default_protected_guard)
             set_text_preserving_style(sh.text_frame, new_t, preserve_style=preserve)
         elif op_type == "replace_substring":
-            sh = find_target_shape(slide, op)
-            if sh is None or not sh.has_text_frame:
-                raise ValueError(f"Op #{idx} target text shape not found on slide {s_idx}")
-            old_sub = str(op.get("old_text") or "")
-            new_sub = str(op.get("new_text") or "")
+            old_sub = str(op.get("old_text") or op.get("old_substring") or op.get("old") or "")
+            new_sub_val = op.get("new_text")
+            if new_sub_val is None:
+                new_sub_val = op.get("new_substring")
+            if new_sub_val is None:
+                new_sub_val = op.get("new")
+            new_sub = str(new_sub_val or "")
             if not old_sub:
                 raise ValueError(f"Op #{idx} replace_substring requires non-empty old_text")
+            sh = find_target_shape(slide, op)
+            if sh is None and old_sub:
+                sh = find_target_shape(slide, {"match_text": old_sub})
+            if sh is None or not sh.has_text_frame:
+                raise ValueError(f"Op #{idx} target text shape not found on slide {s_idx}")
             full_before = sh.text_frame.text
             if old_sub not in full_before:
                 raise ValueError(
@@ -463,7 +470,10 @@ def apply_operations(
             l, t, w, h = fit_image_in_box(raw_img, *box)
             slide.shapes.add_picture(str(raw_img), l, t, width=w, height=h)
             if op.get("caption"):
-                cap_tb = slide.shapes.add_textbox(box[0], box[1] + box[3] + Inches(0.03), box[2], Inches(0.36))
+                cap_h = Inches(0.36)
+                cap_top = min(t + h + Inches(0.03), prs.slide_height - cap_h - Inches(0.06))
+                cap_tb = slide.shapes.add_textbox(box[0], cap_top, box[2], cap_h)
+                cap_tb.text_frame.word_wrap = True
                 p = cap_tb.text_frame.paragraphs[0]
                 p.text = str(op["caption"])
                 p.font.size = Pt(10)
@@ -767,11 +777,18 @@ def main() -> int:
     )
     ledger_path.write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # Sync evidence_map.json version & slide titles if present so audit stays current
+    # Sync or auto-bootstrap evidence_map.json & evidence_map.md so Mode B also has full audit provenance
     ev_path = work_dir / "evidence_map.json"
-    if ev_path.exists():
-        try:
-            ev_doc = json.loads(ev_path.read_text(encoding="utf-8"))
+    ev_md_path = work_dir / "evidence_map.md"
+    try:
+        ops_by_slide: Dict[int, List[Dict[str, Any]]] = {}
+        for aop in applied_ops:
+            si = aop.get("slide_index")
+            if isinstance(si, int):
+                ops_by_slide.setdefault(si, []).append(aop)
+
+        if ev_path.exists():
+            ev_doc = json.loads(ev_path.read_text(encoding="utf-8-sig"))
             ev_doc["deck_version"] = next_version
             ev_slides = ev_doc.get("slides", [])
             for idx_s, s_after in enumerate(after_state["slides"]):
@@ -779,9 +796,80 @@ def main() -> int:
                     ev_slides[idx_s]["slide_number"] = s_after["slide_index"]
                     if s_after["title"]:
                         ev_slides[idx_s]["title"] = s_after["title"]
-            ev_path.write_text(json.dumps(ev_doc, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+                else:
+                    ev_slides.append(
+                        {
+                            "slide_number": s_after["slide_index"],
+                            "role": "edited_slide",
+                            "title": s_after["title"],
+                            "evidence_refs": [],
+                            "uncertainties": [],
+                        }
+                    )
+                for aop in ops_by_slide.get(s_after["slide_index"], []):
+                    if aop.get("evidence_ref"):
+                        ref_obj = {
+                            "source_file": str(in_pptx.name),
+                            "locator": str(aop["evidence_ref"]),
+                            "claim_or_fact": str(aop.get("reason") or aop.get("op")),
+                            "exact_values": [],
+                        }
+                        if ref_obj not in ev_slides[idx_s].setdefault("evidence_refs", []):
+                            ev_slides[idx_s]["evidence_refs"].append(ref_obj)
+            ev_doc["slides"] = ev_slides[: len(after_state["slides"])]
+        else:
+            ev_slides_new: List[Dict[str, Any]] = []
+            for s_after in after_state["slides"]:
+                refs: List[Dict[str, Any]] = [
+                    {
+                        "source_file": str(in_pptx.name),
+                        "locator": f"starting_deck slide {s_after['slide_index']}",
+                        "claim_or_fact": s_after["title"] or f"Slide {s_after['slide_index']} inherited from starting deck",
+                        "exact_values": [],
+                    }
+                ]
+                for aop in ops_by_slide.get(s_after["slide_index"], []):
+                    if aop.get("evidence_ref"):
+                        refs.append(
+                            {
+                                "source_file": str(in_pptx.name),
+                                "locator": str(aop["evidence_ref"]),
+                                "claim_or_fact": str(aop.get("reason") or aop.get("op")),
+                                "exact_values": [],
+                            }
+                        )
+                ev_slides_new.append(
+                    {
+                        "slide_number": s_after["slide_index"],
+                        "role": "starting_deck_slide",
+                        "title": s_after["title"],
+                        "evidence_refs": refs,
+                        "uncertainties": [],
+                    }
+                )
+            ev_doc = {
+                "case_id": ledger.get("case_id", ""),
+                "deck_version": next_version,
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "source_files": [str(in_pptx.name)],
+                "slides": ev_slides_new,
+            }
+        ev_path.write_text(json.dumps(ev_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        md_lines = [
+            f"# Slide-Level Evidence Map ({ev_doc.get('deck_version', next_version)})",
+            "",
+            "| Slide | Title | Evidence Sources & Locators |",
+            "|---:|---|---|",
+        ]
+        for es in ev_doc.get("slides", []):
+            refs_txt = "; ".join(
+                f"{r.get('source_file', '')} [{r.get('locator', '')}]" for r in es.get("evidence_refs", [])
+            )
+            title_safe = str(es.get("title", "")).replace("|", "/")
+            md_lines.append(f"| {es.get('slide_number')} | {title_safe} | {refs_txt or 'N/A'} |")
+        ev_md_path.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+    except Exception:
+        pass
 
     rollback_manifest = {
         "current_version": next_version,

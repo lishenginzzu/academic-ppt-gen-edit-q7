@@ -21,7 +21,7 @@ def load_json_if_exists(path: Optional[Path]) -> Any:
     if path is None or not path.exists():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except Exception:
         return None
 
@@ -105,32 +105,95 @@ def main() -> int:
     else:
         status = "partial"
 
+    # Auto-detect sibling diff/rollback files in audit directory if available
+    diff_paths: List[str] = []
+    rollback_path: Optional[str] = None
+    audit_dirs = []
+    for cand in (args.version_ledger, args.evidence_map):
+        if cand:
+            p = Path(cand).parent
+            if p.exists() and p not in audit_dirs:
+                audit_dirs.append(p)
+    for ad in audit_dirs:
+        rb = ad / "rollback_manifest.json"
+        if rb.exists() and rb.stat().st_size > 0 and rollback_path is None:
+            rollback_path = str(rb)
+        for dp in sorted(ad.glob("diff_*.md")):
+            if dp.stat().st_size > 0 and str(dp) not in diff_paths:
+                diff_paths.append(str(dp))
+
     # Start with contract skeleton so no original output_contract key is ever lost
-    result: Dict[str, Any] = build_contract_skeleton(output_contract)
+    contract_skeleton = build_contract_skeleton(output_contract)
+    result: Dict[str, Any] = dict(contract_skeleton)
+    deliverables_obj = {
+        "pptx_path": args.pptx if pptx_ok else None,
+        "pdf_preview_path": pdf_path if file_exists_nonempty(pdf_path) else None,
+        "png_preview_paths": png_paths,
+        "contact_sheet_path": rendering.get("contact_sheet_path")
+        if file_exists_nonempty(rendering.get("contact_sheet_path"))
+        else None,
+        "evidence_map_path": args.evidence_map if file_exists_nonempty(args.evidence_map) else None,
+        "version_ledger_path": args.version_ledger if file_exists_nonempty(args.version_ledger) else None,
+        "rollback_manifest_path": rollback_path,
+        "diff_report_paths": diff_paths,
+        "qa_report_path": args.qa_report if file_exists_nonempty(args.qa_report) else None,
+    }
+    summary_obj = {
+        "slide_count": (qa_data or {}).get("slide_count"),
+        "current_version": (ledger_data or {}).get("current_version", "v1"),
+        "render_status": rendering.get("render_status", "not_run"),
+        "qa_structural_status": (qa_data or {}).get("overall_structural_status", "not_run"),
+        "qa_error_count": (qa_data or {}).get("error_count"),
+        "qa_warning_count": (qa_data or {}).get("warning_count"),
+    }
+
+    # Smart semantic auto-fill for custom output_contract keys so they do not stay null
+    alias_values: Dict[str, Any] = {
+        "pptx": deliverables_obj["pptx_path"],
+        "pptx_path": deliverables_obj["pptx_path"],
+        "presentation_path": deliverables_obj["pptx_path"],
+        "final_pptx": deliverables_obj["pptx_path"],
+        "output_pptx": deliverables_obj["pptx_path"],
+        "deck_path": deliverables_obj["pptx_path"],
+        "pdf": deliverables_obj["pdf_preview_path"],
+        "pdf_path": deliverables_obj["pdf_preview_path"],
+        "pdf_preview": deliverables_obj["pdf_preview_path"],
+        "preview_pdf": deliverables_obj["pdf_preview_path"],
+        "rendered_pdf": deliverables_obj["pdf_preview_path"],
+        "png_paths": png_paths,
+        "preview_pngs": png_paths,
+        "rendered_pngs": png_paths,
+        "slide_previews": png_paths,
+        "contact_sheet": deliverables_obj["contact_sheet_path"],
+        "slide_count": summary_obj["slide_count"],
+        "slides": (ev_data or {}).get("slides", []),
+        "evidence_map": deliverables_obj["evidence_map_path"],
+        "evidence_map_path": deliverables_obj["evidence_map_path"],
+        "version_ledger": deliverables_obj["version_ledger_path"],
+        "version_history": (ledger_data or {}).get("versions", []),
+        "rollback_manifest": rollback_path,
+        "rollback_path": rollback_path,
+        "diff_report": diff_paths[-1] if diff_paths else None,
+        "diff_reports": diff_paths,
+        "qa_report": deliverables_obj["qa_report_path"],
+        "render_status": summary_obj["render_status"],
+        "audience": case_data.get("audience"),
+        "language": case_data.get("language"),
+        "duration_minutes": case_data.get("duration_minutes"),
+    }
+    for k in list(contract_skeleton.keys()):
+        if result.get(k) is None:
+            lk = k.lower().strip()
+            if lk in alias_values and alias_values[lk] is not None:
+                result[k] = alias_values[lk]
+
     result.update(
         {
             "case_id": case_id,
             "status": status,
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "deliverables": {
-                "pptx_path": args.pptx if pptx_ok else None,
-                "pdf_preview_path": pdf_path if file_exists_nonempty(pdf_path) else None,
-                "png_preview_paths": png_paths,
-                "contact_sheet_path": rendering.get("contact_sheet_path")
-                if file_exists_nonempty(rendering.get("contact_sheet_path"))
-                else None,
-                "evidence_map_path": args.evidence_map if file_exists_nonempty(args.evidence_map) else None,
-                "version_ledger_path": args.version_ledger if file_exists_nonempty(args.version_ledger) else None,
-                "qa_report_path": args.qa_report if file_exists_nonempty(args.qa_report) else None,
-            },
-            "summary": {
-                "slide_count": (qa_data or {}).get("slide_count"),
-                "current_version": (ledger_data or {}).get("current_version", "v1"),
-                "render_status": rendering.get("render_status", "not_run"),
-                "qa_structural_status": (qa_data or {}).get("overall_structural_status", "not_run"),
-                "qa_error_count": (qa_data or {}).get("error_count"),
-                "qa_warning_count": (qa_data or {}).get("warning_count"),
-            },
+            "deliverables": deliverables_obj,
+            "summary": summary_obj,
             "sources": (ev_data or {}).get("source_files", []),
             "source_provenance": (intake_data or {}).get("input_files", []),
             "evidence_mapping": (ev_data or {}).get("slides", []),
@@ -141,6 +204,8 @@ def main() -> int:
 
     if isinstance(extra_data, dict):
         result.update(extra_data)
+
+    unfilled_contract_fields = [k for k in contract_skeleton.keys() if result.get(k) is None]
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,6 +221,7 @@ def main() -> int:
                 "pptx_exists": pptx_ok,
                 "render_ok": render_ok,
                 "uncertainty_count": len(uncertainties),
+                "unfilled_contract_fields": unfilled_contract_fields,
             },
             ensure_ascii=False,
             indent=2,

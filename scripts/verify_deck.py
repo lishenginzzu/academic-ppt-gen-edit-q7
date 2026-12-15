@@ -179,6 +179,89 @@ def render_pptx_to_pdf_and_png(
     return result
 
 
+def _iter_shapes_all(shapes: Any) -> List[Any]:
+    out: List[Any] = []
+    for sh in shapes:
+        if getattr(sh, "shape_type", None) == MSO_SHAPE_TYPE.GROUP and hasattr(sh, "shapes"):
+            out.extend(_iter_shapes_all(sh.shapes))
+        else:
+            out.append(sh)
+    return out
+
+
+def _extract_slide_all_text(slide: Any) -> str:
+    parts: List[str] = []
+    for sh in _iter_shapes_all(slide.shapes):
+        if sh.has_text_frame:
+            t = sh.text_frame.text.strip()
+            if t:
+                parts.append(t)
+        elif sh.has_table:
+            for row in sh.table.rows:
+                for cell in row.cells:
+                    ct = cell.text.strip()
+                    if ct:
+                        parts.append(ct)
+    return " ".join(parts)
+
+
+def analyze_rendered_pngs(png_paths: List[str]) -> List[Dict[str, Any]]:
+    """Compute per-slide whitespace ratio and edge-clip risk from real rendered PNGs for text-only agents."""
+    metrics: List[Dict[str, Any]] = []
+    try:
+        from PIL import Image  # type: ignore
+    except Exception:
+        return metrics
+
+    for idx, p_str in enumerate(png_paths, start=1):
+        try:
+            with Image.open(p_str) as im:
+                rgb = im.convert("RGB")
+                # Downscale for fast, deterministic pixel audit
+                small = rgb.resize((320, max(1, int(320 * rgb.height / max(1, rgb.width)))))
+                w, h = small.size
+                px = list(small.getdata())
+                # Estimate background color from 4 corners
+                corners = [px[0], px[w - 1], px[(h - 1) * w], px[h * w - 1]]
+                bg = tuple(sorted(c[ch] for c in corners)[1] for ch in range(3))
+
+                def is_bg(c: Tuple[int, int, int]) -> bool:
+                    return abs(c[0] - bg[0]) + abs(c[1] - bg[1]) + abs(c[2] - bg[2]) <= 36
+
+                bg_count = sum(1 for c in px if is_bg(c))
+                whitespace_pct = round(100.0 * bg_count / max(1, len(px)), 1)
+
+                # Check outer 2px border for ink touching edge (clip risk)
+                edge_pixels = []
+                for x in range(w):
+                    edge_pixels.append(px[x])
+                    edge_pixels.append(px[(h - 1) * w + x])
+                for y in range(h):
+                    edge_pixels.append(px[y * w])
+                    edge_pixels.append(px[y * w + (w - 1)])
+                edge_ink_pct = round(100.0 * sum(1 for c in edge_pixels if not is_bg(c)) / max(1, len(edge_pixels)), 1)
+                clip_risk = edge_ink_pct >= 8.0 and whitespace_pct > 25.0
+
+                density_label = "balanced"
+                if whitespace_pct > 92.0:
+                    density_label = "sparse"
+                elif whitespace_pct < 32.0:
+                    density_label = "crowded"
+
+                metrics.append(
+                    {
+                        "slide_index": idx,
+                        "whitespace_pct": whitespace_pct,
+                        "edge_ink_pct": edge_ink_pct,
+                        "edge_clip_risk": clip_risk,
+                        "density_label": density_label,
+                    }
+                )
+        except Exception:
+            continue
+    return metrics
+
+
 def get_system_fonts() -> Optional[set]:
     fc_list = shutil.which("fc-list")
     if not fc_list:
@@ -286,24 +369,52 @@ def extract_citation_keys(text: str) -> set:
     return keys
 
 
+def _collect_source_dirs_and_files(source_text_dir: Path) -> Tuple[List[Path], List[Path]]:
+    """Collect text files and asset files from source_text_dir plus any input_dir referenced in source_manifest.json."""
+    search_dirs: List[Path] = []
+    if source_text_dir and source_text_dir.exists():
+        search_dirs.append(source_text_dir)
+        manifest = source_text_dir / "source_manifest.json"
+        if manifest.exists():
+            try:
+                mdoc = json.loads(manifest.read_text(encoding="utf-8-sig"))
+                in_dir = mdoc.get("input_dir")
+                if in_dir and Path(in_dir).exists() and Path(in_dir) not in search_dirs:
+                    search_dirs.append(Path(in_dir))
+            except Exception:
+                pass
+    text_files: List[Path] = []
+    asset_files: List[Path] = []
+    seen: set = set()
+    text_exts = {".txt", ".md", ".csv", ".tsv"}
+    asset_exts = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".svg"}
+    for d in search_dirs:
+        for f in d.rglob("*"):
+            if not f.is_file() or str(f) in seen:
+                continue
+            seen.add(str(f))
+            ext = f.suffix.lower()
+            if ext in text_exts:
+                text_files.append(f)
+            elif ext in asset_exts:
+                asset_files.append(f)
+    return text_files, asset_files
+
+
 def build_citation_catalog(source_text_dir: Path) -> set:
     """Build the set of figure/table/equation numbers that actually exist in the source corpus."""
     catalog: set = set()
     if not source_text_dir or not source_text_dir.exists():
         return catalog
 
-    for pattern in ("*.txt", "*.md", "*.csv"):
-        for f in source_text_dir.rglob(pattern):
-            try:
-                catalog |= extract_citation_keys(f.read_text(encoding="utf-8", errors="replace"))
-            except Exception:
-                pass
+    text_files, asset_files = _collect_source_dirs_and_files(source_text_dir)
+    for f in text_files:
+        try:
+            catalog |= extract_citation_keys(f.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            pass
 
-    # Accept figure/table numbers carried in provided asset filenames (e.g. fig1_architecture.png).
-    asset_exts = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".svg"}
-    for f in source_text_dir.rglob("*"):
-        if not f.is_file() or f.suffix.lower() not in asset_exts:
-            continue
+    for f in asset_files:
         m = re.match(r"(?i)(fig|figure|table|tab|eq|equation|图|表|式)[\s._-]*(\d+[a-z]?)", f.stem)
         if m:
             label = _norm_citation_label(m.group(1))
@@ -586,12 +697,26 @@ def audit_deck(
                 }
             )
 
+        def _is_visual(sh: Any) -> bool:
+            if sh.shape_type in (MSO_SHAPE_TYPE.PICTURE, MSO_SHAPE_TYPE.CHART, MSO_SHAPE_TYPE.TABLE):
+                return True
+            if sh.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and not sh.is_placeholder:
+                return True
+            try:
+                if getattr(sh, "image", None) is not None:
+                    return True
+            except Exception:
+                pass
+            return False
+
+        visual_count = sum(1 for sh in _iter_shapes_all(slide.shapes) if _is_visual(sh))
         slide_summaries.append(
             {
                 "slide_index": s_idx,
                 "title": slide.shapes.title.text.strip() if slide.shapes.title else "",
                 "total_text_chars": sum(len(x) for x in slide_text_parts),
                 "notes_chars": len(notes_text),
+                "visual_elements": visual_count,
             }
         )
 
@@ -670,18 +795,18 @@ def audit_deck(
         # Optional check: verify decimal/percentage numbers on slides appear in source corpus or evidence exact_values
         corpus = ""
         if source_text_dir and source_text_dir.exists():
-            for txt_f in source_text_dir.rglob("*.txt"):
-                corpus += "\n" + txt_f.read_text(encoding="utf-8", errors="replace")
-            for md_f in source_text_dir.rglob("*.md"):
-                corpus += "\n" + md_f.read_text(encoding="utf-8", errors="replace")
-            for csv_f in source_text_dir.rglob("*.csv"):
-                corpus += "\n" + csv_f.read_text(encoding="utf-8", errors="replace")
+            text_files, _ = _collect_source_dirs_and_files(source_text_dir)
+            for txt_f in text_files:
+                try:
+                    corpus += "\n" + txt_f.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    pass
 
         num_re = re.compile(r"\b\d+\.\d+%?\b")
         ungrounded_nums: List[Dict[str, Any]] = []
         if corpus:
             for s_idx, slide in enumerate(prs.slides, start=1):
-                stext = " ".join(sh.text_frame.text for sh in slide.shapes if sh.has_text_frame)
+                stext = _extract_slide_all_text(slide)
                 for num in sorted(set(num_re.findall(stext))):
                     bare = num.rstrip("%")
                     if bare not in corpus:
@@ -708,7 +833,7 @@ def audit_deck(
         citation_summary["catalog_size"] = len(citation_catalog)
         unverified_citations: List[Dict[str, Any]] = []
         for s_idx, slide in enumerate(prs.slides, start=1):
-            stext = " ".join(sh.text_frame.text for sh in slide.shapes if sh.has_text_frame)
+            stext = _extract_slide_all_text(slide)
             for key in sorted(extract_citation_keys(stext)):
                 if key not in citation_catalog:
                     unverified_citations.append({"slide": s_idx, "citation": key})
@@ -772,6 +897,19 @@ def write_qa_markdown(report: Dict[str, Any], md_path: Path) -> None:
         lines.append("## Rendering Notes / Errors")
         for e in render["errors"]:
             lines.append(f"- {e}")
+    if report.get("slides"):
+        lines.append("")
+        lines.append("## Per-Slide Visual & Density Scorecard")
+        lines.append("| Slide | Title | Text Chars | Visuals | Notes Chars | Whitespace % | Density | Edge Clip Risk |")
+        lines.append("|---:|---|---:|---:|---:|---:|---|---|")
+        for s in report["slides"]:
+            t_safe = str(s.get("title", "")).replace("|", "/")[:48]
+            ws = f"{s['whitespace_pct']}%" if "whitespace_pct" in s else "N/A"
+            dl = s.get("density_label", "N/A")
+            cr = "YES" if s.get("edge_clip_risk") else ("no" if "edge_clip_risk" in s else "N/A")
+            lines.append(
+                f"| {s.get('slide_index')} | {t_safe} | {s.get('total_text_chars', 0)} | {s.get('visual_elements', 0)} | {s.get('notes_chars', 0)} | {ws} | {dl} | {cr} |"
+            )
     px_audit = report.get("pixel_scope_audit")
     if px_audit:
         lines.append("")
@@ -822,6 +960,30 @@ def main() -> int:
         qa["rendering"] = {"render_status": "skipped", "pdf_path": None, "png_paths": [], "errors": []}
     else:
         qa["rendering"] = render_pptx_to_pdf_and_png(pptx_path, out_dir / "render", dpi=args.dpi)
+        png_metrics = analyze_rendered_pngs(qa["rendering"].get("png_paths", []))
+        if png_metrics:
+            by_idx = {m["slide_index"]: m for m in png_metrics}
+            for s in qa.get("slides", []):
+                m = by_idx.get(s.get("slide_index"))
+                if m:
+                    s.update(
+                        {
+                            "whitespace_pct": m["whitespace_pct"],
+                            "edge_ink_pct": m["edge_ink_pct"],
+                            "edge_clip_risk": m["edge_clip_risk"],
+                            "density_label": m["density_label"],
+                        }
+                    )
+                    if m["edge_clip_risk"]:
+                        qa["issues"].append(
+                            {
+                                "severity": "WARNING",
+                                "code": "RENDERED_EDGE_CLIP_RISK",
+                                "slide": s.get("slide_index"),
+                                "message": f"Slide {s.get('slide_index')} rendered PNG has {m['edge_ink_pct']}% non-background pixels along outer border (check for LibreOffice font/text clipping).",
+                            }
+                        )
+                        qa["warning_count"] += 1
 
     if args.before_pdf:
         after_pdf_str = args.after_pdf or qa["rendering"].get("pdf_path")

@@ -1,0 +1,68 @@
+{
+  "notice": "SYNTHETIC LOCAL BENCHMARK ONLY — NOT OFFICIAL HARBOR CASES OR ANSWERS.",
+  "suite_version": "1.0",
+  "scenarios": [
+    {
+      "task_id": "synth_01_experiment_gen",
+      "mode": "Mode A (Generate)",
+      "domain": "Experimental Materials / ML",
+      "audience": "Thesis defense committee",
+      "language": "en",
+      "target_slides": 6,
+      "duration_minutes": 6,
+      "constraints": [
+        "Preserve exact decimals (e.g., 94.37%, 0.18%, 1.84 ms) with zero rounding.",
+        "Use real template Slide Master and inherit theme accent colors.",
+        "Crop raster microscopy figure at >=240 DPI; plot exact table metrics via academic_chart or native_table.",
+        "Emit evidence_map.json/.md, rendered PDF/PNGs, and contract-safe result.json."
+      ],
+      "verification_checks": [
+        "error_count == 0",
+        "ungrounded_decimals_flagged == 0",
+        "unverified_citations == 0",
+        "render_status == ok (in LibreOffice container)"
+      ]
+    },
+    {
+      "task_id": "synth_02_review_audience_adapt",
+      "mode": "Mode A/B (Synthesis & Audience/Language Rewrite)",
+      "domain": "Interdisciplinary Literature Review",
+      "audience": "Cross-disciplinary grant reviewers",
+      "language": "zh-CN",
+      "target_slides": 5,
+      "duration_minutes": 5,
+      "constraints": [
+        "Compress dense review paragraphs into <=5 tight claim-driven bullets per slide.",
+        "Retain original English technical terms, equation symbols, and citation IDs verbatim.",
+        "Include process_steps or comparison table to avoid text-only monotony.",
+        "Check Per-Slide Visual & Density Scorecard: no crowded (<32% whitespace) or edge-clipped slides."
+      ],
+      "verification_checks": [
+        "error_count == 0",
+        "edge_clip_risk == false on all slides",
+        "pacing_duration within +/-15% of 300s"
+      ]
+    },
+    {
+      "task_id": "synth_03_surgical_edit_rollback",
+      "mode": "Mode B (Surgical Edit & Multi-Round Iteration)",
+      "domain": "Existing Conference Draft Deck",
+      "audience": "Conference peers",
+      "language": "en",
+      "target_slides": 5,
+      "duration_minutes": 5,
+      "constraints": [
+        "Copy starting deck before editing; render pre-edit baseline PDF.",
+        "Apply targeted replace_substring, update_table_cell, and insert_image only on Slides 2 and 4.",
+        "Verify Protected-Token Guard blocks unauthorized rounding and allows evidence-backed updates.",
+        "Verify master_xml_preserved == true, untouched_slides_preserved == true, pixel-diff clean on untouched slides, Mode B evidence_map auto-bootstrapped, and rollback to v0_input byte-identical."
+      ],
+      "verification_checks": [
+        "master_xml_preserved == true",
+        "untouched_slides_preserved == true",
+        "pixel_scope_status == pass",
+        "rollback_byte_identical == true"
+      ]
+    }
+  ]
+}
